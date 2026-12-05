@@ -7,7 +7,7 @@ Bramka po każdym zadaniu: `make check` (ruff + pyright + pytest).
 
 ## Z1 — Szkielet projektu
 
-**Zakres:** pyproject (zero deps), src/cronopsy/__init__.py, cli.py --version, Makefile, CI Linux/macOS, ruff/pyright.
+**Zakres:** pyproject (zero deps), src/cronopsy/__init__.py, cli.py --version, Makefile, CI Linux/macOS, ruff/pyright. Dev extras: pytest, pytest-cov, ruff, pyright. Console script: cronopsy.
 
 **Akceptacja:** `pip install -e .` + `cronopsy --version`; `make check` zielone.
 
