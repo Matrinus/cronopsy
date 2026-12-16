@@ -1,0 +1,26 @@
+[
+  {
+    "activates": "anacron.service",
+    "unit": "anacron.timer",
+    "next": 1767283200000000,
+    "left": 57600000000,
+    "last": 1767196800000000,
+    "passed": 144000000000
+  },
+  {
+    "activates": "backup.service",
+    "unit": "backup.timer",
+    "next": 1767296400000000,
+    "left": 70800000000,
+    "last": 1767210000000000,
+    "passed": 130200000000
+  },
+  {
+    "activates": "sysstat-collect.service",
+    "unit": "sysstat-collect.timer",
+    "next": 1767225900000000,
+    "left": 300000000,
+    "last": 1767225600000000,
+    "passed": 300000000
+  }
+]

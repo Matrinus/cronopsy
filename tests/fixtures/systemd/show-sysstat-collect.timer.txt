@@ -1,0 +1,2 @@
+TimersCalendar={ OnCalendar=*-*-* *:00/10:00 ; next_elapse=1767225900000000 }
+Persistent=no
