@@ -451,11 +451,72 @@ fire'uje), `Good` (blok, który nie fire'uje), jedno zdanie `Why`. Krótko.
 
 **Akceptacja:** `make check` zielone, coverage 100% (bez `cli`), commit + push, wpis w `PROGRESS.md`.
 
-## Z6 — Reguły CRN007–CRN011 + diff
+## Z6 — reguły CRN007–CRN011, `diff.py`, golden scan
 
-**Zakres:** Ścieżki/PATH, flock, duplikaty, Persistent=true, brak końcowego newline; `--diff A B` (dodane/usuniete/zmienione, bez kosmetyki spacji).
+**Cel:** dokończyć zestaw reguł v0.1, dodać porównanie dwóch crontabów i zamrozić wynik skanu na fixtures.
 
-**Akceptacja:** Golden JSON dla fixtures/system/crontab; diff nie raportuje zmian samych spacji; CRN011 tylko jako info.
+### Nowe reguły (dopisz do `rules.py`; `CHECK_IDS` = CRN001..CRN011)
+
+| id | severity | kiedy fire'uje | message |
+|---|---|---|---|
+| CRN007 | info | `"PATH" not in dict(entry.env)` | `"PATH is not set; cron runs jobs with a minimal environment"` |
+| CRN007 | info | pierwszy token `entry.command` (po `split()`) nie zawiera `/` | `"command uses a relative path"` |
+| CRN008 | warn | godziny nie są puste, a minuty są „gęste": po posortowaniu `m` wszystkie przerwy (w tym `60 - m[-1] + m[0]`) są `<= 5`, **i** `"flock"` nie występuje w `entry.command` | `"runs every few minutes without flock; a slow run can overlap the next"` |
+| CRN009 | info | (kontekstowa, w `check_all`) wpis ma taki sam klucz jak wcześniejszy wpis: `(sorted minute, hour, dom, month, dow, dom_star, dow_star, reboot, command, stdin, user)` | `"duplicate of {first.source}:{first.line_no}"` — finding tylko na duplikatach |
+| CRN010 | warn | `entry.kind == "timer"` i `entry.persistent` | `"Persistent=true replays missed runs after a reboot"` |
+| CRN011 | info | funkcja `check_trailing_newline(text: str, source: str) -> Finding | None`: `text` niepusty i nie kończy się `\n` | `"crontab has no trailing newline; some crons ignore the last line"`, `line_no` = liczba linii |
+
+- CRN009: porządek „pierwszy" = kolejność wejściowa; nie zgłaszaj tej samej pary dwa razy.
+- CRN011 to jedyna rzecz w `rules.py`, która nie brała `Entry` — dodaj jako osobną funkcję (nie do `RULES`) i użyj w golden scan (dla plików: `user.crontab`, `system.crontab`, `system.crontab`).
+- `check_all` po staremu: `check(entry)` dla wszystkich + CRN006 + CRN009, sortowane po `(source, line_no, rule)`.
+
+### `src/cronopsy/diff.py`
+
+```python
+@dataclass(frozen=True)
+class DiffResult:
+    added: tuple[Entry, ...]
+    removed: tuple[Entry, ...]
+    changed: tuple[tuple[Entry, Entry], ...]   # (old, new)
+
+def diff_entries(old: Sequence[Entry], new: Sequence[Entry]) -> DiffResult: ...
+def format_diff(result: DiffResult) -> str: ...
+```
+
+- Normalizacja: `command` = `" ".join(cmd.split())`; `expr` zastąp przez posortowane zbiory pól
+  (z `schedule`; przy `schedule is None` zostaje `expr.strip()`); porównuj `(expr, command, stdin, user, env)`.
+- Zmiany samych spacji/luk albo zapisu `0 3 * * *` vs `03 3 * * *` → **brak** wpisu.
+- Zmiana harmonogramu przy tej samej komendzie/standardzie/użytkowniku/env → `changed` (para). Reszta: `added`/`removed`.
+- Duplikaty: dopasowuj po kolei (multizbiór) — dwa identyczne stare i jeden nowy → jeden `removed`.
+- `format_diff`: linie `f"- {old.expr} | {old.command}"`, `f"+ {expr} | {command}"`, `f"~ {old.expr} -> {new.expr} | {command}"`; pusta lista zmian → `"no changes"`.
+
+### Golden scan — `tests/fixtures/golden/scan.json`
+
+Wynik pełnego skanu fixtures: `user.crontab`, `system.crontab` (przez `parse_crontab_text`, `system=False/True`)
+oraz `systemd` (przez `load_timers(run=fake)` z fixtures), złożony: `check_all(entries)` +
+`check_trailing_newline` dla każdego pliku crontab. JSON: lista obiektów
+`{"rule", "severity", "source", "line_no", "message"}` posortowana po `(source, line_no, rule)`.
+Wygeneruj plik z kodu (nie pisz ręcznie), a test 8 porównuje świeży wynik z plikiem co do znaku.
+
+### Testy (`tests/test_rules2.py` + `tests/test_diff.py`, razem 10 wierszy)
+
+| # | przypadek | oczekiwanie |
+|---|---|---|
+| 1 | CRN007: brak PATH + `/bin/job`; PATH=/bin + `/bin/job`; brak PATH + `run-parts /x`; PATH=/bin + `job` | info, brak, dwa info (PATH i relative), info (relative) |
+| 2 | CRN008: `*/5 * * * * /bin/job`; `*/5 * * * * flock -n /l /bin/job`; `0 3 * * * /bin/job`; `* * * * * /bin/job` | warn, brak, brak, warn |
+| 3 | CRN009: dwa identyczne wpisy; dwa różne; dwa identyczne z różnym env | finding na drugim z `duplicate of`, brak, brak |
+| 4 | CRN010: timer `persistent=True`; `persistent=False` | warn, brak |
+| 5 | CRN011: `"a\nb"`, `"a\nb\n"`, `""` | info (line_no 2), None, None |
+| 6 | diff: zmiana spacji w komendzie; zmiana harmonogramu; nowy wpis; usunięty wpis | none; changed; added; removed |
+| 7 | diff: multizbiór (2 stare identyczne, 1 nowy identyczny) i `format_diff` | 1 removed; format `- `, `+ `, `~ old -> new | cmd`, `no changes` |
+| 8 | golden scan z fixtures == `tests/fixtures/golden/scan.json` | równość list |
+| 9 | rejestr i dokumentacja | `CHECK_IDS == CRN001..CRN011`, `SEVERITIES` zgadza się z tabelami Z5+Z6, pliki `docs/checks/CRN007.md`..`CRN011.md` istnieją z `Bad`/`Good`/`Why` |
+| 10 | `check_all` sortowanie przy dwóch regułach na wpisie i duplikacie | po `(source, line_no, rule)` |
+
+**Czego NIE robić w Z6:** żadnego `cli.py`, żadnego renderera HTML, żadnych zmian w `parse.py`/`next.py`,
+żadnych nowych zależności. Golden generuj skryptem w tymczasowym miejscu i wklej wynik; nie ruszaj fixtures.
+
+**Akceptacja:** `make check` zielone (50+10), coverage 100% (bez `cli`), commit + push, wpis w `PROGRESS.md`.
 
 ## Z7 — README + docs + demo
 
