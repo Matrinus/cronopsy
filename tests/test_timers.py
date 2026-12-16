@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import subprocess
+from datetime import UTC
 from pathlib import Path
 
 import pytest
@@ -216,3 +217,32 @@ def test_load_timers_error_paths() -> None:
     assert entries[1].schedule is None
     assert entries[1].command == "beta.service"
     assert all(isinstance(entry, Entry) for entry in entries)
+
+
+def test_9_shortcuts_keep_restricted_days_restricted() -> None:
+    """A monthly timer runs on day 1, not every day: star flags must match the
+    cron equivalent exactly."""
+    from datetime import datetime
+
+    from cronopsy.next import next_runs
+
+    now = datetime(2026, 12, 16, 12, tzinfo=UTC)
+    monthly, error = parse_on_calendar("monthly")
+    assert error is None and monthly is not None
+    assert monthly.dom_star is False and monthly.dow_star is True
+    assert [d.isoformat()[:10] for d in next_runs(monthly, "UTC", now, 2)] == [
+        "2027-01-01",
+        "2027-02-01",
+    ]
+
+    weekly, error = parse_on_calendar("weekly")
+    assert error is None and weekly is not None
+    assert weekly.dom_star is True and weekly.dow_star is False
+    assert [d.isoformat()[:10] for d in next_runs(weekly, "UTC", now, 2)] == [
+        "2026-12-21",
+        "2026-12-28",
+    ]
+
+    yearly, _ = parse_on_calendar("yearly")
+    assert yearly is not None and yearly.dom_star is False and yearly.month == frozenset({1})
+    assert [d.isoformat()[:10] for d in next_runs(yearly, "UTC", now, 1)] == ["2027-01-01"]

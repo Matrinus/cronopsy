@@ -12,7 +12,7 @@ import json
 import re
 import subprocess
 from collections.abc import Callable
-from dataclasses import dataclass, replace
+from dataclasses import dataclass
 from pathlib import Path
 
 from cronopsy.parse import CronError, Schedule, parse_schedule, split_command
@@ -233,8 +233,10 @@ def parse_on_calendar(text: str) -> tuple[Schedule | None, str | None]:
     stripped = text.strip()
     shortcut = _SHORTCUTS.get(stripped.lower())
     if shortcut is not None:
-        schedule = parse_schedule(shortcut)
-        return replace(schedule, dom_star=True, dow_star=True), None
+        # The shortcut text is a plain cron expression, so parse_schedule sets
+        # dom_star/dow_star the way the rest of the code expects: a monthly
+        # timer restricted to day 1 must not look like an unrestricted day.
+        return parse_schedule(shortcut), None
     match = _CALENDAR_RE.fullmatch(stripped)
     if match is None:
         return None, f"unsupported OnCalendar: {stripped}"
