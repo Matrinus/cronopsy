@@ -628,8 +628,36 @@ opisać prawdziwie — popraw README, nie kod; wyjątkiem jest ewidentny błąd,
 
 **Akceptacja:** `make check` zielone, `bash demo.sh` exit 0 dwa razy identycznie, commit + push, wpis w `PROGRESS.md`.
 
-## Z8 — Docker + release
+## Z8 — Docker, workflow release, CHANGELOG (tag i PyPI robi Hermes)
 
-**Zakres:** Dockerfile alpine, workflow release, tag v0.1.0, CHANGELOG.
+**Cel:** obraz, który skanuje crontab z wolumenu, i wydanie gotowe do wypchnięcia. **Nie twórz taga, nie publikuj.**
 
-**Akceptacja:** `docker run --rm -v $PWD:/w cronopsy scan --file /w/crontab` działa; wheel+sdist budują się.
+**Pliki:**
+
+- `Dockerfile` (w katalogu głównym): `FROM python:3.12-alpine`, `WORKDIR /w`, `COPY src /w/src`, `COPY pyproject.toml README.md /w/`,
+  `RUN pip install --no-cache-dir .` (bez extra dev), `ENTRYPOINT ["cronopsy"]`. Bez `crontab`/`systemctl` w obrazie (jak w alpine bywa).
+- `CHANGELOG.md`: Keep a Changelog, `## [0.1.0] - 2026-12-16`, sekcje Added (parser, next_runs z DST, sources crontab/systemd,
+  11 reguł CRN001–CRN011, `diff`, CLI `scan/explain/diff/rules`, `--json`, `--strict`, `--dry-run`-owych rzeczy nie ma).
+- `.github/workflows/release.yml`: wyzwalane `push` na tag `v*`.
+  - job `build`: sprawdzenie wersji `pyproject.toml` == `src/cronopsy/__init__.py` == tag (bez `v`), `python -m build`,
+    `twine check dist/*`, `upload-artifact`, notatki z `CHANGELOG.md` dla wersji + dopisane na końcu `sha256sum dist/*`
+    w bloku kodu, `softprops/action-gh-release@v2` z `dist/*` i `body_path`.
+  - job `publish`: `needs: build`, `environment: pypi`, `permissions: id-token: write`, `download-artifact`, `pypa/gh-action-pypi-publish@release/v1`;
+    **żadnego hasła/tokenu**. (Pending publisher dla `cronopsy` na PyPI dodaje Darek przed wypchnięciem taga — nie twoja sprawa, ale workflow ma być gotowy.)
+- `README.md`: sekcja *Docker* (dodaj po *Install*):
+  ```
+  docker build -t cronopsy .
+  docker run --rm -v "$PWD":/w cronopsy scan --file /w/crontab
+  docker run --rm -v /etc/cron.d:/etc/cron.d:ro cronopsy scan --system
+  ```
+  z JAWNYM zdaniem, że `--system` w obrazie widzi tylko to, co zamontowano (nie ma `systemctl` ani `crontab -l`), więc domyślnie w kontenerze działa `--file`/zamontowane `cron.d`.
+  W *Install*: nadal git (PyPI dopiero po tagu), **nie** `pipx install cronopsy`.
+- `tests/test_release.py` (6 wierszy): Dockerfile (FROM alpine, ENTRYPOINT, COPY src, pip install bez `[dev]`),
+  CHANGELOG ma `[0.1.0] - 2026-12-16`, workflow ma build/twine/upload/release/OIDC publish i żadnego `password`,
+  wersje `pyproject == __init__ == "0.1.0"`, README ma sekcję Docker z tymi trzema komendami, README nie ma `pipx install cronopsy`.
+
+**Czego NIE robić w Z8:** żadnego taga, żadnej publikacji, żadnych zmian w `src/`, żadnego `packaging/homebrew` (nie było w kontrakcie),
+żadnej zmiany README poza wskazanymi miejscami.
+
+**Akceptacja:** `make check` zielone, commit + push, wpis w `PROGRESS.md`. (Docker build sprawdzi Hermes, jeśli maszyna go ma; na Macu Dockera brak — na fbr5 jest.)
+
