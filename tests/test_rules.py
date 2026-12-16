@@ -119,17 +119,26 @@ def test_check_all_sorting() -> None:
     assert [(finding.source, finding.line_no, finding.rule) for finding in findings] == [
         ("a", 2, "CRN002"),
         ("a", 2, "CRN003"),
+        ("a", 2, "CRN007"),
+        ("a", 2, "CRN007"),
         ("a", 4, "CRN002"),
         ("a", 4, "CRN003"),
+        ("a", 4, "CRN007"),
+        ("a", 4, "CRN007"),
         ("b", 1, "CRN002"),
         ("b", 1, "CRN003"),
+        ("b", 1, "CRN007"),
+        ("b", 1, "CRN007"),
         ("b", 3, "CRN001"),
+        ("b", 3, "CRN007"),
+        ("b", 4, "CRN007"),
+        ("b", 5, "CRN007"),
     ]
 
 
 def test_registry_and_docs() -> None:
     """Case 8: registry matches the table; every id has docs/checks/<id>.md with Bad/Good/Why."""
-    assert CHECK_IDS == ("CRN001", "CRN002", "CRN003", "CRN004", "CRN005", "CRN006")
+    assert CHECK_IDS == tuple(f"CRN{n:03d}" for n in range(1, 12))
     assert SEVERITIES == {
         "CRN001": "error",
         "CRN002": "warn",
@@ -137,6 +146,11 @@ def test_registry_and_docs() -> None:
         "CRN004": "warn",
         "CRN005": "warn",
         "CRN006": "warn",
+        "CRN007": "info",
+        "CRN008": "warn",
+        "CRN009": "info",
+        "CRN010": "warn",
+        "CRN011": "info",
     }
     for rule_id in CHECK_IDS:
         text = (DOCS_CHECKS / f"{rule_id}.md").read_text(encoding="utf-8")

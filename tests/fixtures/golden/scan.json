@@ -1,0 +1,240 @@
+[
+  {
+    "rule": "CRN003",
+    "severity": "warn",
+    "source": "cron/system.crontab",
+    "line_no": 2,
+    "message": "output is not redirected and no mail recipient is set"
+  },
+  {
+    "rule": "CRN007",
+    "severity": "info",
+    "source": "cron/system.crontab",
+    "line_no": 2,
+    "message": "PATH is not set; cron runs jobs with a minimal environment"
+  },
+  {
+    "rule": "CRN007",
+    "severity": "info",
+    "source": "cron/system.crontab",
+    "line_no": 2,
+    "message": "command uses a relative path"
+  },
+  {
+    "rule": "CRN003",
+    "severity": "warn",
+    "source": "cron/system.crontab",
+    "line_no": 3,
+    "message": "output is not redirected and no mail recipient is set"
+  },
+  {
+    "rule": "CRN007",
+    "severity": "info",
+    "source": "cron/system.crontab",
+    "line_no": 3,
+    "message": "PATH is not set; cron runs jobs with a minimal environment"
+  },
+  {
+    "rule": "CRN003",
+    "severity": "warn",
+    "source": "cron/system.crontab",
+    "line_no": 4,
+    "message": "output is not redirected and no mail recipient is set"
+  },
+  {
+    "rule": "CRN007",
+    "severity": "info",
+    "source": "cron/system.crontab",
+    "line_no": 4,
+    "message": "PATH is not set; cron runs jobs with a minimal environment"
+  },
+  {
+    "rule": "CRN011",
+    "severity": "info",
+    "source": "cron/system.crontab",
+    "line_no": 4,
+    "message": "crontab has no trailing newline; some crons ignore the last line"
+  },
+  {
+    "rule": "CRN004",
+    "severity": "warn",
+    "source": "cron/user.crontab",
+    "line_no": 5,
+    "message": "MAILTO=\"\" discards job output; failures stay silent"
+  },
+  {
+    "rule": "CRN008",
+    "severity": "warn",
+    "source": "cron/user.crontab",
+    "line_no": 5,
+    "message": "runs every few minutes without flock; a slow run can overlap the next"
+  },
+  {
+    "rule": "CRN004",
+    "severity": "warn",
+    "source": "cron/user.crontab",
+    "line_no": 6,
+    "message": "MAILTO=\"\" discards job output; failures stay silent"
+  },
+  {
+    "rule": "CRN005",
+    "severity": "warn",
+    "source": "cron/user.crontab",
+    "line_no": 6,
+    "message": "runs inside 02:00-03:00; DST changes can skip or repeat it"
+  },
+  {
+    "rule": "CRN002",
+    "severity": "warn",
+    "source": "cron/user.crontab",
+    "line_no": 7,
+    "message": "unescaped % splits the command; use \\% for a literal percent"
+  },
+  {
+    "rule": "CRN004",
+    "severity": "warn",
+    "source": "cron/user.crontab",
+    "line_no": 8,
+    "message": "MAILTO=\"\" discards job output; failures stay silent"
+  },
+  {
+    "rule": "CRN001",
+    "severity": "error",
+    "source": "cron/user.crontab",
+    "line_no": 9,
+    "message": "invalid expression: minute: value 61 out of range 0..59"
+  },
+  {
+    "rule": "CRN004",
+    "severity": "warn",
+    "source": "cron/user.crontab",
+    "line_no": 9,
+    "message": "MAILTO=\"\" discards job output; failures stay silent"
+  },
+  {
+    "rule": "CRN001",
+    "severity": "error",
+    "source": "cron/user.crontab",
+    "line_no": 10,
+    "message": "invalid expression: expr: expected 5 fields, got 0"
+  },
+  {
+    "rule": "CRN004",
+    "severity": "warn",
+    "source": "cron/user.crontab",
+    "line_no": 10,
+    "message": "MAILTO=\"\" discards job output; failures stay silent"
+  },
+  {
+    "rule": "CRN011",
+    "severity": "info",
+    "source": "cron/user.crontab",
+    "line_no": 10,
+    "message": "crontab has no trailing newline; some crons ignore the last line"
+  },
+  {
+    "rule": "CRN003",
+    "severity": "warn",
+    "source": "timer:anacron.timer",
+    "line_no": 0,
+    "message": "output is not redirected and no mail recipient is set"
+  },
+  {
+    "rule": "CRN007",
+    "severity": "info",
+    "source": "timer:anacron.timer",
+    "line_no": 0,
+    "message": "PATH is not set; cron runs jobs with a minimal environment"
+  },
+  {
+    "rule": "CRN007",
+    "severity": "info",
+    "source": "timer:anacron.timer",
+    "line_no": 0,
+    "message": "command uses a relative path"
+  },
+  {
+    "rule": "CRN010",
+    "severity": "warn",
+    "source": "timer:anacron.timer",
+    "line_no": 0,
+    "message": "Persistent=true replays missed runs after a reboot"
+  },
+  {
+    "rule": "CRN003",
+    "severity": "warn",
+    "source": "timer:backup.timer",
+    "line_no": 0,
+    "message": "output is not redirected and no mail recipient is set"
+  },
+  {
+    "rule": "CRN003",
+    "severity": "warn",
+    "source": "timer:backup.timer",
+    "line_no": 0,
+    "message": "output is not redirected and no mail recipient is set"
+  },
+  {
+    "rule": "CRN007",
+    "severity": "info",
+    "source": "timer:backup.timer",
+    "line_no": 0,
+    "message": "PATH is not set; cron runs jobs with a minimal environment"
+  },
+  {
+    "rule": "CRN007",
+    "severity": "info",
+    "source": "timer:backup.timer",
+    "line_no": 0,
+    "message": "command uses a relative path"
+  },
+  {
+    "rule": "CRN007",
+    "severity": "info",
+    "source": "timer:backup.timer",
+    "line_no": 0,
+    "message": "PATH is not set; cron runs jobs with a minimal environment"
+  },
+  {
+    "rule": "CRN007",
+    "severity": "info",
+    "source": "timer:backup.timer",
+    "line_no": 0,
+    "message": "command uses a relative path"
+  },
+  {
+    "rule": "CRN010",
+    "severity": "warn",
+    "source": "timer:backup.timer",
+    "line_no": 0,
+    "message": "Persistent=true replays missed runs after a reboot"
+  },
+  {
+    "rule": "CRN010",
+    "severity": "warn",
+    "source": "timer:backup.timer",
+    "line_no": 0,
+    "message": "Persistent=true replays missed runs after a reboot"
+  },
+  {
+    "rule": "CRN003",
+    "severity": "warn",
+    "source": "timer:sysstat-collect.timer",
+    "line_no": 0,
+    "message": "output is not redirected and no mail recipient is set"
+  },
+  {
+    "rule": "CRN007",
+    "severity": "info",
+    "source": "timer:sysstat-collect.timer",
+    "line_no": 0,
+    "message": "PATH is not set; cron runs jobs with a minimal environment"
+  },
+  {
+    "rule": "CRN007",
+    "severity": "info",
+    "source": "timer:sysstat-collect.timer",
+    "line_no": 0,
+    "message": "command uses a relative path"
+  }
+]
