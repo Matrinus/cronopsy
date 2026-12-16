@@ -584,11 +584,49 @@ i `--json` w jednym module (`cli.py`), żeby dało się przetestować `main(argv
 
 **Akceptacja:** `make check` zielone, coverage 100% **całego pakietu** (cli.py też), commit + push, wpis w `PROGRESS.md`.
 
-## Z7 — README + docs + demo
+## Z7 — README i `demo.sh`
 
-**Zakres:** README: problem w 3 zdaniach, install, scan na przykładzie, tabela reguł z linkami, czego nie wykryje, CI usage; demo.sh.
+Cel: dokument prawdziwy dla tego commita i demo działające bez crona, bez systemd, bez sieci.
 
-**Akceptacja:** Każda komenda z README działa; demo.sh kończy się kodem 0; scan zdrowego crona = 0 warn.
+**README — sekcje w tej kolejności:**
+
+1. *Why* — zostaje obecne (3–6 zdań).
+2. *What it does* — komendy z **prawdziwymi flagami** z Z6C (`scan`, `scan --file`, `scan --system`, `explain`, `diff`, `rules`), bez obietnic których nie ma.
+3. *Install* — **prawda**: nie ma jeszcze wydania na PyPI, więc
+   `python -m pip install "cronopsy @ git+https://github.com/Matrinus/cronopsy"`; zdanie „PyPI release tracked in Z8".
+   `pipx install cronopsy` ZAKAZANE, dopóki pakietu nie ma w indeksie.
+4. *Sample output* — **wklejone z prawdziwego uruchomienia** `cronopsy scan --file tests/fixtures/cron/user.crontab`
+   (i `--json` poskracany) — bez wymyślania liczb.
+5. *Rules (v0.1)* — tabela 11 reguł z linkami `docs/checks/CRNxxx.md`.
+6. *Exit codes* — tabela 0/1/2, zgodna z `cli.py`.
+7. *What it does not detect* — brak `L`/`W`/`#` w wyrażeniach, różnice implementacji cronów (vixie/cronie/busybox)
+   wykrywane tylko tam gdzie reguła mówi, brak K8s/Windows, brak analizy logów/journala (v0.2), heurystyki CRN005/CRN006/CRN008.
+8. *CI usage* — przykład kroku z `--json` i `--strict`.
+9. *Status* — `**Status: v0.1.0 (pre-release)**` + jedno zdanie co jest zrobione.
+
+**`demo.sh`** (root repo, `bash demo.sh`) — bez zmiennych env, używa plików z `tests/fixtures/` i `mktemp -d`;
+kroki: (1) `scan --file user.crontab` → exit 1 i podsumowanie, (2) `scan --file` czystego pliku z tmp → exit 0,
+(3) `explain "0 3 * * 1" --tz Europe/Warsaw --count 3`, (4) `diff` dwóch plików z tmp, (5) `rules | head -3`;
+kończy `all 5 steps behaved as expected`, exit 0. `make demo`.
+
+**Testy (`tests/test_readme.py`, 9 wierszy):**
+
+| # | przypadek | oczekiwanie |
+|---|---|---|
+| 1 | każda komenda `cronopsy ...` z README | `--help`/parser zna subkomendę i flagi (parsowanie README) |
+| 2 | `**Status: v0.1.0**` vs `cronopsy.__version__` | zgodne (pre-release dopuszczalne) |
+| 3 | tabela exit codes w README | zbiór kodów == faktyczne kody z testów CLI |
+| 4 | przykłady `--tz`, `--file` z README | `scan --file tests/fixtures/cron/user.crontab` daje exit 1, a `explain` exit 0 |
+| 5 | README zawiera `git+https://github.com/Matrinus/cronopsy` i NIE zawiera `pipx install cronopsy` | prawda |
+| 6 | README linkuje wszystkie 11 `docs/checks/CRNxxx.md` i pliki istnieją | 11/11 |
+| 7 | `demo.sh` dwa razy | exit 0, identyczny output, `no changes` w kroku diff |
+| 8 | `demo.sh` nie dotyka prawdziwego `crontab -l` ani `$HOME` | brak wywołania `crontab`/`systemctl` w skrypcie (grep) |
+| 9 | `make demo` | exit 0 |
+
+**Czego NIE robić w Z7:** żadnego `Dockerfile`, żadnego taga, żadnych zmian w `src/` (jeśli README czegoś nie może
+opisać prawdziwie — popraw README, nie kod; wyjątkiem jest ewidentny błąd, który zgłosisz).
+
+**Akceptacja:** `make check` zielone, `bash demo.sh` exit 0 dwa razy identycznie, commit + push, wpis w `PROGRESS.md`.
 
 ## Z8 — Docker + release
 
