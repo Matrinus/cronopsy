@@ -143,7 +143,10 @@ def read_user_crontab(
     user: str, run: Callable[..., subprocess.CompletedProcess[str]] = subprocess.run
 ) -> str:
     """``crontab -l`` output for ``user``; non-zero exit raises SourceError."""
-    proc = run(["crontab", "-l"], capture_output=True, text=True, timeout=10)
+    try:
+        proc = run(["crontab", "-l"], capture_output=True, text=True, timeout=10)
+    except FileNotFoundError as exc:  # no crontab binary (containers, minimal hosts)
+        raise SourceError("crontab not found") from exc
     if proc.returncode != 0:
         stderr = (proc.stderr or "").strip()[:200]
         raise SourceError(f"crontab -l failed: {stderr or 'exit ' + str(proc.returncode)}")
@@ -287,12 +290,15 @@ def load_timers(
     an error Entry instead of stopping the listing. Times in the JSON are in
     microseconds and are ignored.
     """
-    proc = run(
-        ["systemctl", "list-timers", "--all", "--output=json"],
-        capture_output=True,
-        text=True,
-        timeout=10,
-    )
+    try:
+        proc = run(
+            ["systemctl", "list-timers", "--all", "--output=json"],
+            capture_output=True,
+            text=True,
+            timeout=10,
+        )
+    except FileNotFoundError as exc:  # no systemd in containers or on macOS
+        raise SourceError("systemctl not found") from exc
     if proc.returncode != 0:
         stderr = (proc.stderr or "").strip()
         raise SourceError(f"systemctl list-timers failed: {stderr or proc.returncode}")

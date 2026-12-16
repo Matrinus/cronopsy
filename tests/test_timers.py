@@ -6,6 +6,7 @@ import json
 import subprocess
 from datetime import UTC
 from pathlib import Path
+from typing import NoReturn
 
 import pytest
 
@@ -246,3 +247,14 @@ def test_9_shortcuts_keep_restricted_days_restricted() -> None:
     yearly, _ = parse_on_calendar("yearly")
     assert yearly is not None and yearly.dom_star is False and yearly.month == frozenset({1})
     assert [d.isoformat()[:10] for d in next_runs(yearly, "UTC", now, 1)] == ["2027-01-01"]
+
+
+def test_missing_systemctl_binary_is_a_source_error() -> None:
+    """Containers have no systemctl: load_timers says so via SourceError."""
+
+    def run(*_args: object, **_kwargs: object) -> NoReturn:
+        raise FileNotFoundError("systemctl")
+
+    with pytest.raises(SourceError) as info:
+        load_timers(run=run)
+    assert str(info.value) == "systemctl not found"

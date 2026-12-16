@@ -5,6 +5,7 @@ from __future__ import annotations
 import subprocess
 from collections.abc import Callable
 from pathlib import Path
+from typing import NoReturn
 
 import pytest
 
@@ -183,3 +184,14 @@ def test_parse_crontab_file_and_list_cron_d(tmp_path: Path) -> None:
     broken = tmp_path / "broken.crontab"
     broken.write_bytes(b"0 3 * * * echo \xff bad\n")
     assert "\ufffd" in parse_crontab_file(broken)[0].raw
+
+
+def test_missing_crontab_binary_is_a_source_error() -> None:
+    """A host without ``crontab`` must read as an unavailable source, not crash."""
+
+    def run(*_args: object, **_kwargs: object) -> NoReturn:
+        raise FileNotFoundError("crontab")
+
+    with pytest.raises(SourceError) as info:
+        read_user_crontab("darek", run=run)
+    assert str(info.value) == "crontab not found"
