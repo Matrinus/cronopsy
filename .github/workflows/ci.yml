@@ -4,11 +4,19 @@ on:
   push:
   pull_request:
 
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   check:
     strategy:
+      fail-fast: false
       matrix:
-        os: [ubuntu-latest, macos-latest]
+        # Linux only: the suite is pure stdlib Python, and macOS runners on a
+        # private repo are 10x-billed minutes that queued for ~50 min and were
+        # cancelled, turning every push red. macOS is covered by local make check.
+        os: [ubuntu-latest]
         python-version: ["3.11", "3.13"]
     runs-on: ${{ matrix.os }}
     steps:
