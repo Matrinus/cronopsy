@@ -518,6 +518,72 @@ Wygeneruj plik z kodu (nie pisz ręcznie), a test 8 porównuje świeży wynik z 
 
 **Akceptacja:** `make check` zielone (50+10), coverage 100% (bez `cli`), commit + push, wpis w `PROGRESS.md`.
 
+## Z6C — `cli.py` — `scan`, `explain`, `diff`, `rules` + renderer tekstowy
+
+**Cel:** prawdziwe CLI zamiast `--version`. Bez kolorów, bez ANSI, bez zależności. Renderer tekstowy
+i `--json` w jednym module (`cli.py`), żeby dało się przetestować `main(argv)` bez podprocesu.
+
+### Komendy
+
+| komenda | co robi |
+|---|---|
+| `cronopsy scan [--file PATH \| --system] [--json] [--strict]` | skanuje źródła, wypisuje findings i summary |
+| `cronopsy explain EXPR [--tz TZ] [--count N] [--json]` | kolejne uruchomienia (default `tz` = strefa lokalna, `count=10`) |
+| `cronopsy diff A B [--json]` | co się zmieni między dwoma crontabami (`parse_crontab_file` → `diff_entries`) |
+| `cronopsy rules [--json]` | lista reguł `id  severity  title` |
+| `cronopsy --version` | jak dotychczas |
+
+- `main(argv: list[str] | None = None) -> int` — **żadnego `sys.exit` wewnątrz** (zwraca kod); `--version` i błędy
+  użycia argparse mogą podnosić `SystemExit` jak dotychczas (testy Z1 to sprawdzają).
+- `scan` domyślnie: crontab bieżącego użytkownika przez `read_user_crontab(user, run=run)` (`run` wstrzykiwany
+  do `main(argv, run=subprocess.run)`); `SourceError` → komunikat na stderr i **exit 2**.
+- `scan --file PATH`: `parse_crontab_file(PATH)` + `check_trailing_newline(tekst, str(PATH))`; brak pliku /
+  `PermissionError` → stderr i exit 2.
+- `scan --system`: `/etc/crontab` (jeśli czyta się), `list_cron_d("/etc/cron.d")` (każdy plik jako systemowy),
+  `load_timers()` — `SourceError` z timerów **nie jest** błędem śmiertelnym: ostrzeżenie `warning: <treść>` na
+  stderr i skan bez timerów. Katalogi/pliki nieczytelne → ostrzeżenie, nie wyjątek.
+- `scan` renderer tekstowy, jedna linia na finding: `f"{source}:{line_no}  {rule}  {severity}  {message}"`
+  (dwie spacje między kolumnami), po nich pusta linia i summary: `f"{n} findings: {e} error, {w} warn, {i} info"`
+  albo `"no findings"`.
+- `scan --json` na stdout: jeden dokument `json.dumps(obj, sort_keys=True)`, gdzie
+  `obj = {"version": 1, "findings": [{"rule","severity","source","line_no","message"}...], "counts": {"error","warn","info"}}`
+  (findings posortowane jak `check_all`).
+- **Kody wyjścia `scan`:** 0 — brak findings; 1 — jest `error` albo `warn`, albo (`--strict`) jest `info`;
+  2 — błąd użycia/odczytu. `scan` z `--json` przy błędzie: stdout puste, komunikat na stderr.
+- `explain EXPR`: `parse_schedule(EXPR)` (CronError → stderr i exit 2), `next_runs(..., count, ...)`
+  (`NoRunError`/`ZoneInfoNotFoundError`/`ValueError` → stderr, exit 2). Tekst: jedna linia `isoformat()` na przebieg.
+  `--json`: `{"expr": ..., "tz": ..., "runs": ["...", ...]}` sort_keys.
+  `local_zone_name(env=None) -> str`: `TZ` z env jeśli ustawione i niepuste, inaczej cel symlinku `/etc/localtime`
+  jeśli zawiera `zoneinfo/` (część po `zoneinfo/`), inaczej `"UTC"`. `--tz` nadpisuje.
+- `diff A B`: `--json` → `{"added": [{"expr","command"}...], "removed": [...], "changed": [{"old","new","command"}...]}`;
+  tekst = `format_diff`. Identyczne → `no changes`. Zawsze exit 0, chyba że plik nieczytelny (exit 2).
+- `rules`: **dodaj `RULE_TITLES: dict[str, str]` w `rules.py`** (krótkie angielskie tytuły, 11 pozycji) i test, że
+  każdy `CHECK_IDS` ma tytuł i plik `docs/checks/<id>.md` ma w nagłówku ten sam tytuł po myślniku.
+  Tekst: jedna linia `f"{id}  {severity}  {title}"`. `--json`: `[{"id","severity","title"}...]` w kolejności `CHECK_IDS`.
+- `--json` nigdy nie miesza się z komunikatem błędu: błąd → tylko stderr, stdout puste.
+
+### Testy (`tests/test_cli_scan.py` — 12 wierszy; `main([...])` w procesie, `capsys`, tmp_path)
+
+| # | przypadek | oczekiwanie |
+|---|---|---|
+| 1 | `scan --file tests/fixtures/cron/user.crontab` | exit 1; stdout ma linie `user.crontab:<n>  CRN001  error  ...`, summary `N findings: ...`; liczby zgadzają się z `check_all` |
+| 2 | `scan --file` zdrowego crontabu w tmp (`MAILTO=root`, `0 3 * * * /bin/job > /dev/null`) | exit 0, `no findings` |
+| 3 | `scan --file` z samymi info: czysty plik **bez** `PATH` w env i z `0 3 * * * /bin/job > /dev/null` (daje tylko CRN007 info), bez `--strict` i z `--strict` | 0; `--strict` → 1 |
+| 4 | `scan --file ... --json` | poprawny JSON: klucze `version/findings/counts`, findings posortowane, stdout to tylko JSON |
+| 5 | `scan --file nie-ma.crontab` | exit 2, stdout puste, stderr niepuste |
+| 6 | `scan` bez `--file` z wstrzykniętym `run` (sukces i błąd `crontab -l`) | sukces: skanuje tekst, exit wg findings; błąd: exit 2, stderr `crontab -l failed: ...` |
+| 7 | `explain "0 3 * * *" --tz Europe/Warsaw --count 2` | exit 0, dwie linie ISO z `+01:00`/`+02:00` sensowne (dokładne daty wg `now` — użyj `--tz UTC` też) |
+| 8 | `explain "61 * * * *"` i `explain "@reboot"` | exit 2, stderr niepuste, stdout puste |
+| 9 | `explain "*/15 * * * *" --tz UTC --count 3 --json` | JSON z `expr/tz/runs`, `len(runs)==3` |
+| 10 | `diff` dwóch plików z tmp (dodany, usunięty, zmieniony harmonogram) i identycznych | tekst `- `/`+ `/`~ ` i `no changes`; `--json` ze schematem; exit 0 |
+| 11 | `rules` i `rules --json` | 11 linii `CRNxxx  severity  title`, kolejność `CHECK_IDS`; JSON ze schematem |
+| 12 | `local_zone_name`: TZ z env, symlink `/etc/localtime` (tmp symlink → `.../zoneinfo/Europe/Warsaw`), brak | `Europe/Warsaw`, `Europe/Warsaw`, `UTC` |
+
+**Czego NIE robić w Z6C:** żadnych zmian w `parse.py`/`next.py`/`sources.py`/`diff.py` poza `RULE_TITLES` w `rules.py`;
+żadnego koloru; żadnego `README`/`demo.sh` (to Z7); żadnych prawdziwych `crontab -l`/`systemctl` w testach.
+
+**Akceptacja:** `make check` zielone, coverage 100% **całego pakietu** (cli.py też), commit + push, wpis w `PROGRESS.md`.
+
 ## Z7 — README + docs + demo
 
 **Zakres:** README: problem w 3 zdaniach, install, scan na przykładzie, tabela reguł z linkami, czego nie wykryje, CI usage; demo.sh.
