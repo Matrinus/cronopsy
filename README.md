@@ -41,6 +41,18 @@ python -m pip install "cronopsy @ git+https://github.com/Matrinus/cronopsy"
 PyPI release tracked in Z8. Until the package is in the index, pipx cannot
 install it either — use the git URL above.
 
+## Docker
+
+```bash
+docker build -t cronopsy .
+docker run --rm -v "$PWD":/w cronopsy scan --file /w/crontab
+docker run --rm -v /etc/cron.d:/etc/cron.d:ro cronopsy scan --system
+```
+
+Inside the container `--system` sees only what is mounted into it: the alpine
+image ships no `systemctl` and no `crontab -l`, so the default container use
+is `--file` or a mounted `/etc/cron.d` (read-only, as above).
+
 ## Sample output
 
 Real run of `cronopsy scan --file tests/fixtures/cron/user.crontab` (exit 1):
