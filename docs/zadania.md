@@ -150,11 +150,64 @@ Rozkład: min. 20 przypadków na każde z pól minute/hour/dom/month/dow oraz 10
 
 `make check` zielone (5 starych testów + nowe, coverage `cronopsy` 100% bez `cli`-owych wyjątków); JSON ma 120 rekordów; commit + push; wpis w `PROGRESS.md`; w raporcie: liczby z bramki i ewentualne niejasności w kontrakcie.
 
-## Z3 — next.py — next_runs bez cronitera
+## Z3 — next.py — `next_runs` bez cronitera
 
-**Zakres:** Iteracja minutowa z maskami pól, zoneinfo na każdym kroku, limit 4 lata (29.02: 8 lat), wstrzykiwany czas.
+**Cel:** wyliczanie kolejnych uruchomień w strefie czasowej, deterministycznie i poprawnie przy zmianie czasu.
+Zero zależności, zero `croniter`.
 
-**Akceptacja:** cases_next.json: Europe/Warsaw 2026-03-29 i 2026-10-25, America/Santiago, 29.02.2028, 0 i 7 jako niedziela; ≥10k wywołań/s.
+### API (`src/cronopsy/next.py`)
+
+```python
+class NoRunError(ValueError):
+    """Żadne uruchomienie nie wypada w oknie poszukiwań."""
+
+def next_runs(schedule: Schedule, tz: str, now: datetime, count: int = 10) -> list[datetime]: ...
+```
+
+- `tz` — nazwa strefy IANA (`"Europe/Warsaw"`), rozwiązywana przez `zoneinfo.ZoneInfo`; nieznana nazwa →
+  `ZoneInfoNotFoundError` niech leci (to nie jest błąd użycia parsera).
+- `now` — musi być aware (`now.tzinfo is not None`), inaczej `ValueError("now must be timezone-aware")`.
+- `count` — liczba całkowita ≥ 1, inaczej `ValueError`.
+- `schedule.reboot is True` → `ValueError("reboot has no schedule")`.
+- Zwraca listę aware `datetime` **ściśle po `now`**, wyrównanych do pełnej minuty (`second == 0`, `microsecond == 0`),
+  w strefie `tz` (`.tzinfo` to `ZoneInfo(tz)`).
+- Szukanie: od minuty `now` (obciętej do minuty) **+ 1 minuta**, minuta po minucie w czasie absolutnym (UTC),
+  z konwersją każdej minuty do `tz` i sprawdzaniem pól. Dzięki temu luka DST nie istnieje jako godzina
+  (jest pomijana), a powtórzona godzina daje **dwa** trafienia (`fold=0` i `fold=1`).
+- Dzień pasuje wg vixie: gdy `dom_star` i `dow_star` → zawsze; gdy tylko jedno jest `False` → wymagaj tego jednego;
+  gdy oba są `False` → `dom` **lub** `dow`.
+- Limit okna: 8 lat kalendarzowych od `now`. Gdy w oknie nie ma ani jednego trafienia → `NoRunError`.
+  Gdy jest mniej niż `count`, zwróć tyle, ile znaleziono (bez błędu).
+
+### Wzorzec implementacji (żeby nie kombinować z arytmetyką kalendarza)
+
+Krok po minucie w UTC: `cur = now_utc.replace(second=0, microsecond=0) + timedelta(minutes=1)`, potem
+`local = cur.astimezone(zone)` i testuj `local.minute in s.minute`, `local.hour in s.hour`,
+`local.month in s.month`, dzień wg reguły OR/AND. Żadnego `add(hours=1)`, żadnego liczenia „ile minut do
+następnej 3:00" — pętla jest wolna, ale trudna do zepsucia, a limit 8 lat zamyka najgorszy przypadek.
+
+### Testy — `tests/test_next.py`
+
+| # | przypadek | oczekiwanie |
+|---|---|---|
+| 1 | `0 3 * * *`, `Europe/Warsaw`, `now=2026-12-16 12:00+01:00`, count 3 | 17., 18., 19. XII godz. 03:00, wszystkie `+01:00` |
+| 2 | `now` równo na trafieniu (`now=2026-12-17 03:00+01:00`, `0 3 * * *`) | pierwszy wynik to 18. XII, nie 17. |
+| 3 | luka DST: `30 2 * * *`, `Europe/Warsaw`, `now=2026-03-28 12:00+01:00`, count 2 | 29. III 02:30 **nie istnieje** → 30. III 02:30+02:00 i 31. III 02:30+02:00 |
+| 4 | powtórzona godzina: `30 2 * * *`, `Europe/Warsaw`, `now=2026-10-25 01:00+02:00`, count 2 | 25. X 02:30+02:00 (`fold=0`) i 25. X 02:30+01:00 (`fold=1`), oba na liście |
+| 5 | `0 0 29 2 *`, `now=2026-01-01 00:00+00:00`, tz UTC, count 1 | 2028-02-29 00:00+00:00 |
+| 6 | `0 0 31 2 *` (nigdy nie wypada) | `NoRunError` w rozsądnym czasie (< 30 s na dev machine; na CI może być wolniej, ale musi się zakończyć) |
+| 7 | OR dnia: `0 0 13 * 5` w grudniu 2026 (UTC) od 1. XII — 13. jest niedzielą, więc tylko piątki + 13. | zbiór dat: 4., 11., 13., 18., 25. XII |
+| 8 | AND/star: `0 0 * * 5` → tylko piątki; `0 0 13 * *` → tylko 13.; `*/15 * * * *` od `now=23:44` (UTC) → 23:45, 00:00, 00:15 |
+| 9 | walidacja argumentów | `reboot` → ValueError; `now` naive → ValueError; `count=0` → ValueError |
+| 10 | strefa bez DST: `0 12 * * *`, `Asia/Tokyo`, count 3 — godziny się nie przesuwają | wszystkie `+09:00`, kolejne dni |
+| 11 | wydajność: 10 000 wywołań `next_runs("*/5 * * * *", "Europe/Warsaw", now, 1)` | ≥ 1 000 wywołań/s w teście (na dev maszynie ma być ≥ 10 000/s — podaj zmierzone) |
+
+**Czego NIE robić w Z3:** żadnego `cli.py`, żadnych reguł `CRNxxx`, żadnego czytania plików, żadnego
+`croniter`, żadnego cache'owania wyników między wywołaniami, żadnej zmiany w `parse.py` (jeśli brakuje
+pola/flagu, dopisz i powiedz o tym w raporcie).
+
+**Akceptacja:** `make check` zielone (12 starych + 11 nowych), coverage 100% (bez `cli`), commit + push,
+wpis w `PROGRESS.md` z liczbą wywołań/s, w raporcie: zmierzone wywołania/s i czas testu 6.
 
 ## Z4 — sources.py
 
