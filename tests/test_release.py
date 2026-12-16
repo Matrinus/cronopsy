@@ -42,7 +42,7 @@ def test_changelog_has_release_entry() -> None:
 
 
 def test_release_workflow_contract() -> None:
-    """Case 3: build/twine/upload/release and OIDC publish, no password strings."""
+    """Case 3: build/twine/upload/release, OIDC publish, write token for the release."""
     text = WORKFLOW.read_text(encoding="utf-8")
     assert "python -m build" in text
     assert "twine check dist/*" in text
@@ -54,6 +54,7 @@ def test_release_workflow_contract() -> None:
     assert "id-token: write" in text
     assert "actions/download-artifact@v4" in text
     assert "pypa/gh-action-pypi-publish@release/v1" in text
+    assert text.count("contents: write") == 1
     assert "password" not in text.lower()
 
 
