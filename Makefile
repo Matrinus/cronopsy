@@ -1,8 +1,11 @@
 PY ?= python3
 
-.PHONY: check fmt lint type test
+.PHONY: check fmt lint type test demo
 
 check: lint type test
+
+demo:
+	bash demo.sh
 
 fmt:
 	$(PY) -m ruff format src tests

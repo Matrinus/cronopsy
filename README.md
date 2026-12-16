@@ -3,91 +3,126 @@
 **Static analysis for crontabs and systemd timers.** Catch the failures that
 happen quietly, at 3 a.m., for six months.
 
-> **Status: v0.1 in development.** The rules and CLI below are the specification
-> being implemented (see [`docs/zadania.md`](docs/zadania.md)).
-
 ## Why
 
-Cron does not validate anything. `crontab.guru` translates an expression but
-knows nothing about your machine. So the classic failures stay invisible:
-
-- `MAILTO=""` — the job has been failing nightly for half a year;
-- `date +%Y` in a command without `\%` — cron truncates the command in the middle;
-- a job at `0 3 * * *` on a UTC box while you think in local time;
-- a job scheduled inside the DST window (02:00–03:00) that fires twice or not at all;
-- six jobs at the same minute on one VPS — a thundering herd that times everything out;
-- a timer with `Persistent=true` replaying fourteen missed runs after a reboot.
-
-`cronopsy` reads the whole schedule of a host and tells you what will break **before**
-it breaks.
+Cron does not validate anything: `crontab.guru` translates an expression but
+knows nothing about your machine, so the classic failures stay invisible —
+`MAILTO=""` swallowing half a year of silent errors, an unescaped `%`
+truncating a command, a job scheduled inside the DST window, six jobs sharing
+one minute on a single VPS, a timer with `Persistent=true` replaying fourteen
+missed runs after a reboot. `cronopsy` reads the whole schedule — a file, the
+user's crontab, or a whole system — and tells you what will break **before**
+it breaks. It is a linter, not a watcher: pure rules, no daemon, no network.
 
 ## What it does
 
 ```bash
-cronopsy scan                       # current user's crontab
-cronopsy scan --system              # /etc/crontab, /etc/cron.d/*, systemd timers
-cronopsy scan --file deploy/crontab # any file, e.g. in CI
-cronopsy explain "0 3 * * 1"        # next 10 runs in your timezone, DST-safe
+cronopsy scan                        # current user's crontab
+cronopsy scan --system               # /etc/crontab, /etc/cron.d/* and systemd timers
+cronopsy scan --file deploy.crontab  # any file, e.g. in CI
+cronopsy scan --file deploy.crontab --json --strict
+cronopsy explain "0 3 * * 1"         # next runs in your timezone, DST-safe
+cronopsy explain "0 3 * * 1" --tz Europe/Warsaw --count 3
 cronopsy diff old.crontab new.crontab
-cronopsy rules                      # all checks with severity and rationale
+cronopsy rules                       # all checks with severity and rationale
 ```
 
-```
-/etc/cron.d/backup:3  CRN002  warn   unescaped % truncates the command
-                                  fix: use \% (cron treats % as "end of command")
-/etc/cron.d/backup:3  CRN003  warn   output not redirected, MAILTO is empty
+`--json` output is stable and sorted for CI and dashboards; `--strict` also
+fails on `info` findings.
+
+## Install
+
+There is no PyPI release yet — install from the repository:
+
+```bash
+python -m pip install "cronopsy @ git+https://github.com/Matrinus/cronopsy"
 ```
 
-Exit codes: `0` clean, `1` warnings/errors (`--strict` also fails on info),
-`2` usage or read error. `--json` is stable and sorted, for CI and dashboards.
+PyPI release tracked in Z8. Until the package is in the index, pipx cannot
+install it either — use the git URL above.
+
+## Sample output
+
+Real run of `cronopsy scan --file tests/fixtures/cron/user.crontab` (exit 1):
+
+```
+tests/fixtures/cron/user.crontab:5  CRN004  warn  MAILTO="" discards job output; failures stay silent
+tests/fixtures/cron/user.crontab:5  CRN008  warn  runs every few minutes without flock; a slow run can overlap the next
+tests/fixtures/cron/user.crontab:6  CRN004  warn  MAILTO="" discards job output; failures stay silent
+tests/fixtures/cron/user.crontab:6  CRN005  warn  runs inside 02:00-03:00; DST changes can skip or repeat it
+tests/fixtures/cron/user.crontab:7  CRN002  warn  unescaped % splits the command; use \% for a literal percent
+tests/fixtures/cron/user.crontab:8  CRN004  warn  MAILTO="" discards job output; failures stay silent
+tests/fixtures/cron/user.crontab:9  CRN001  error  invalid expression: minute: value 61 out of range 0..59
+tests/fixtures/cron/user.crontab:9  CRN004  warn  MAILTO="" discards job output; failures stay silent
+tests/fixtures/cron/user.crontab:10  CRN001  error  invalid expression: expr: expected 5 fields, got 0
+tests/fixtures/cron/user.crontab:10  CRN004  warn  MAILTO="" discards job output; failures stay silent
+tests/fixtures/cron/user.crontab:10  CRN011  info  crontab has no trailing newline; some crons ignore the last line
+
+11 findings: 2 error, 8 warn, 1 info
+```
+
+The same scan with `--json` (shortened — two of the eleven findings shown,
+counts unchanged):
+
+```json
+{"counts": {"error": 2, "info": 1, "warn": 8}, "findings": [
+  {"line_no": 5, "message": "MAILTO=\"\" discards job output; failures stay silent", "rule": "CRN004", "severity": "warn", "source": "tests/fixtures/cron/user.crontab"},
+  {"line_no": 5, "message": "runs every few minutes without flock; a slow run can overlap the next", "rule": "CRN008", "severity": "warn", "source": "tests/fixtures/cron/user.crontab"}
+], "version": 1}
+```
 
 ## Rules (v0.1)
 
-| id | severity | detects |
-|---|---|---|
-| CRN001 | error | invalid or unreachable expression (`*/0`, minute 61, Feb 31) |
-| CRN002 | warn | unescaped `%` in the command |
-| CRN003 | warn | no output redirection and no mail recipient |
-| CRN004 | warn | `MAILTO=""` on a job that can fail |
-| CRN005 | warn | job inside the DST window (double fire or skip) |
-| CRN006 | warn | 3+ jobs in the same minute (thundering herd) |
-| CRN007 | info | relative command path / no `PATH` set |
-| CRN008 | warn | overlapping runs without `flock` |
-| CRN009 | info | duplicate entry |
-| CRN010 | warn | systemd `Persistent=true` replaying missed runs |
-| CRN011 | info | crontab without a trailing newline (implementation-dependent) |
+| id | severity | title | docs |
+|----|----------|-------|------|
+| CRN001 | error | Invalid or unreachable schedule | [CRN001.md](docs/checks/CRN001.md) |
+| CRN002 | warn | Unescaped % splits the command | [CRN002.md](docs/checks/CRN002.md) |
+| CRN003 | warn | Unredirected output without MAILTO | [CRN003.md](docs/checks/CRN003.md) |
+| CRN004 | warn | MAILTO="" discards job output | [CRN004.md](docs/checks/CRN004.md) |
+| CRN005 | warn | Schedule inside the 02:00 DST window | [CRN005.md](docs/checks/CRN005.md) |
+| CRN006 | warn | Thundering herd on one minute | [CRN006.md](docs/checks/CRN006.md) |
+| CRN007 | info | Missing PATH or relative command path | [CRN007.md](docs/checks/CRN007.md) |
+| CRN008 | warn | Dense schedule without flock | [CRN008.md](docs/checks/CRN008.md) |
+| CRN009 | info | Duplicate entry | [CRN009.md](docs/checks/CRN009.md) |
+| CRN010 | warn | Persistent systemd timer | [CRN010.md](docs/checks/CRN010.md) |
+| CRN011 | info | Missing trailing newline | [CRN011.md](docs/checks/CRN011.md) |
 
-Each rule has a page in `docs/checks/` with a bad and a good example.
+Each rule page has a bad and a good example.
 
-## Design in one paragraph
+## Exit codes
 
-The cron parser and the next-run calculator are pure functions with an injected
-clock — no `croniter`, no hidden `datetime.now()`. That makes DST behaviour testable
-to the minute and lets `scan` run in milliseconds. Every rule is a pure
-`Entry -> Finding | None` function, so a false positive is a one-line regression test.
-Severities are deliberately conservative: `error` only for expressions that
-mathematically never fire.
+| code | meaning |
+|------|---------|
+| 0 | clean: no findings (or `explain` / `diff` / `rules` completed) |
+| 1 | findings present: error or warn; `--strict` also fails on info |
+| 2 | usage or read error |
 
-## What it does not do
+## What it does not detect
 
-- It does not watch executions (that is a monitoring service, not a linter).
-- It does not edit your crontabs.
-- No Kubernetes CronJob, no Windows Task Scheduler.
-- Behaviour of `%`, DST and trailing newlines depends on the cron implementation;
-  those findings are marked as such, not as errors.
+- Expressions using `L`, `W` or `#` — the parser rejects them (exit 2) instead
+  of guessing an interpretation.
+- Differences between cron implementations (vixie/cronie/busybox): only where
+  a rule says so, e.g. CRN011 marks the trailing-newline behaviour as
+  implementation-dependent rather than an error.
+- Kubernetes CronJob and Windows Task Scheduler — only crontabs and systemd
+  timers.
+- Analysis of logs or journal for real runs (that is v0.2 territory).
+- CRN005, CRN006 and CRN008 are heuristics (DST window, thundering herd,
+  missing flock), not certainties.
 
-## Roadmap
+## CI usage
 
-- **v0.1** — parser, `explain`, 11 rules, `diff`, JSON, Docker.
-- **v0.2** — `scan --ssh HOST`, journal integration (real runtimes instead of heuristics).
-- **v0.3** — Ansible/K8s sources, SARIF, `--fix` for safe cases.
-- **v0.4** — a one-file HTML "cron map" of the whole week.
+```yaml
+steps:
+  - name: lint deploy crontab
+    run: cronopsy scan --file deploy.crontab --json --strict
+```
 
-## Contributing
+`--json` gives machines a stable, sorted document; `--strict` makes even
+`info` findings fail the job; exit code 1 fails the step.
 
-See [CONTRIBUTING.md](CONTRIBUTING.md). Each rule is an isolated, well-tested
-module — `good first issue` is a real entry point here.
+## Status
 
-## License
-
-MIT.
+**Status: v0.1.0 (pre-release)** — the parser, the 11 rules CRN001–CRN011,
+the `scan`/`explain`/`diff`/`rules` CLI with `--json`, and the crontab diff
+are implemented and covered by tests; there is no PyPI release yet.
