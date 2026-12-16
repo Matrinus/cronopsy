@@ -46,11 +46,109 @@ Bramka po każdym zadaniu: `make check` (ruff + pyright + pytest).
 **Akceptacja:** `pip install -e ".[dev]"` w świeżym venv → `cronopsy --version` daje `cronopsy 0.1.0`;
 `make check` zielone (5 testów, pyright 0, ruff clean); commit + push; wpis w `PROGRESS.md` z hashem.
 
-## Z2 — parse.py
+## Z2 — parse.py — parser wyrażeń crona
 
-**Zakres:** 5 pól, listy, zakresy, kroki, nazwy miesięcy/dni, makra @*, 7=sunday, walidacja, % jako separator komendy/stdin.
+**Cel:** czysty (bez I/O) parser 5 pól + separator komendy. Zero zależności, zero `croniter`.
 
-**Akceptacja:** cases_parse.json: 120 przypadków zielonych; `*/0`, minuta 61, dzień 32 → CRN001; @yearly == 0 0 1 1 *.
+### API (`src/cronopsy/parse.py`)
+
+```python
+class CronError(ValueError):
+    field: str      # "minute"|"hour"|"dom"|"month"|"dow"|"expr"|"command"
+    reason: str     # krótki powód po angielsku
+    def __init__(self, field: str, reason: str) -> None: ...   # str(exc) == f"{field}: {reason}"
+
+@dataclass(frozen=True)
+class Schedule:
+    minute: frozenset[int]
+    hour: frozenset[int]
+    dom: frozenset[int]
+    month: frozenset[int]
+    dow: frozenset[int]      # 0 = niedziela .. 6 = sobota
+    dom_star: bool           # pole dnia miesiąca było dokładnie "*"
+    dow_star: bool           # pole dnia tygodnia było dokładnie "*"
+    reboot: bool = False     # @reboot: zbiory puste, brak pól czasu
+
+def parse_schedule(expr: str) -> Schedule: ...
+def split_command(text: str) -> tuple[str, str | None]: ...
+```
+
+### Semantyka pól
+
+| pole | zakres | nazwy |
+|---|---|---|
+| minute | 0–59 | — |
+| hour | 0–23 | — |
+| dom | 1–31 | — |
+| month | 1–12 | `JAN`..`DEC` |
+| dow | 0–7 (`7` → 0, niedziela = 0) | `SUN`..`SAT` |
+
+- Wyrażenie dzielone po białych znakach; musi dać **dokładnie 5** pól, inaczej `CronError("expr", ...)`.
+- Element listy (po przecinku): `*` | `N` | `A-B` | `*/step` | `N/step` | `A-B/step`.
+- `N/step` = od `N` do maksimum pola co `step` (vixie). Lista może mieszać formy: `1,15-20,*/30`.
+- `step` musi być liczbą całkowitą z zakresu `1..max_pola` (minute 59, hour 23, dom 31, month 12, dow 7); `*/0`, `*/60` (minute), `*/-1` → `CronError` z polem.
+- `A-B` wymaga `A <= B`; odwrócony (`5-2`) → `CronError`. Nazwy są zamieniane na liczby przed sprawdzeniem, więc `MON-FRI` OK, `FRI-MON` → błąd.
+- Nazwy tylko 3-literowe, wielkość liter dowolna, tylko w month/dow. `JANUARY` → `CronError`. Wartości liczbowo-spoza-zakresu (`60`, `24`, `32`, `0` dla dom, `13`, `8` dla dow) → `CronError`.
+- `7` w dow → `0`; `5-7` → `{5, 6, 0}`; `0-7` → wszystkie dni.
+- `dom_star`/`dow_star` = `True` tylko gdy **całe** pole to `*`. `*/2` i `1-31` → `False` (to pole ogranicza dni).
+- Symbole `L`, `W`, `#`, `?` → `CronError` (nieobsługiwane w v0.1, to przyszłe CRN001).
+- Wszystko poza tym (pusty element, `1-2-3`, `1,,2`, litery w minute/hour/dom) → `CronError` z właściwym polem.
+- Makra (jedno pole zaczynające się od `@`, wielkość liter dowolna) — równoważne wyrażeniom:
+
+| makro | odpowiednik |
+|---|---|
+| `@yearly`, `@annually` | `0 0 1 1 *` |
+| `@monthly` | `0 0 1 * *` |
+| `@weekly` | `0 0 * * 0` |
+| `@daily`, `@midnight` | `0 0 * * *` |
+| `@hourly` | `0 * * * *` |
+| `@reboot` | `Schedule(frozenset(), ..., dom_star=False, dow_star=False, reboot=True)` |
+
+  Nieznane `@foo` → `CronError("expr", ...)`. `"@daily * *"` → `CronError("expr", ...)`.
+
+### `split_command(text)`
+
+- Skanowanie od lewej: `\%` → literalny `%`; inne `\` zostają dosłownie (nie ruszamy ich).
+- Pierwszy nieescapowany `%` kończy komendę: `command` = lewa część, `stdin` = prawa część (też z `\%` → `%`).
+- `command = lewa.strip()`, `stdin = prawa.strip() or None`. Brak `%` → `stdin = None`.
+- `%%` nie jest specjalne: pierwszy `%` dzieli, reszta to stdin.
+
+| wejście | command | stdin |
+|---|---|---|
+| `date +\%Y` | `date +%Y` | `None` |
+| `echo hi%cat` | `echo hi` | `cat` |
+| `echo a\%b%c\%d` | `echo a%b` | `c%d` |
+| `echo 100%%` | `echo 100` | `%` |
+| `   spaced   ` | `spaced` | `None` |
+
+### `tests/fixtures/cases_parse.json`
+
+Lista **dokładnie 120** obiektów (JSON, UTF-8, bez komentarzy):
+
+- walidny: `{"expr": "...", "valid": true, "minute": [...], "hour": [...], "dom": [...], "month": [...], "dow": [...], "dom_star": bool, "dow_star": bool, "reboot": bool}` — listy posortowane rosnąco, unikalne;
+- niewalidny: `{"expr": "...", "valid": false, "field": "..."}` — `field` = pole, które ma zgłosić `CronError`.
+
+Rozkład: min. 20 przypadków na każde z pól minute/hour/dom/month/dow oraz 10 na `expr`/makra, w każdej grupie ≥ 4 niewalidne; min. 8 z nazwami (`MON`, `jan-mar`, `SUN`, `7` jako niedziela), min. 8 ze stepami (w tym `N/step`, `A-B/step`, `*/step`), min. 12 makr.
+
+### Testy — `tests/test_parse.py`
+
+| # | przypadek | oczekiwanie |
+|---|---|---|
+| 1 | wszystkie 120 przypadków z JSON | walidne: wszystkie zbiory i flagi równe; niewalidne: `CronError` z `field` zgodnym |
+| 2 | JSON: liczba rekordów i klucze | 120; wymagane klucze w każdym; listy posortowane i unikalne |
+| 3 | równoważności makr | `parse_schedule("@yearly") == parse_schedule("0 0 1 1 *")` i to samo dla @monthly/@weekly/@daily/@hourly; `@reboot.reboot is True` |
+| 4 | niedziela | `... * * 7` == `... * * 0`; `5-7` → `{5,6,0}`; `0-7` → `{0..6}` |
+| 5 | flagi gwiazdek | `*` → True; `*/2`, `1-31`, `0` (dow) → False; `?` → CronError |
+| 6 | `split_command` | 5 wierszy tabeli wyżej |
+| 7 | `str(exc)` i czystość | `str(CronError("minute","bad")) == "minute: bad"`; `cronopsy.parse` nie importuje `socket`, `subprocess`, `pathlib` |
+
+### Czego NIE robić w Z2
+
+Żadnego `next_runs`/stref czasowych (Z3), żadnych reguł `CRNxxx` (Z5), żadnego czytania plików/crontabów (Z4), żadnego `cli.py`, żadnego `croniter`, żadnego `requirements.txt`.
+
+### Akceptacja
+
+`make check` zielone (5 starych testów + nowe, coverage `cronopsy` 100% bez `cli`-owych wyjątków); JSON ma 120 rekordów; commit + push; wpis w `PROGRESS.md`; w raporcie: liczby z bramki i ewentualne niejasności w kontrakcie.
 
 ## Z3 — next.py — next_runs bez cronitera
 
