@@ -1,0 +1,10 @@
+# user crontab for cronopsy fixtures
+PATH=/usr/local/bin:/usr/bin
+MAILTO=""
+# pusta
+*/5 * * * * /usr/local/bin/backup --quiet
+0 2 * * * /usr/bin/logrotate /etc/logrotate.conf
+0 4 * * * /usr/bin/date +\%Y > /tmp/d; cat % echo done
+@daily /usr/bin/true
+61 * * * * /bin/echo bad
+30 * * * *

@@ -1,0 +1,4 @@
+SHELL=/bin/sh
+17 * * * * root cd / && run-parts --report /etc/cron.hourly
+@reboot root /usr/sbin/reboot-helper
+0 3 * * * backup /usr/local/bin/dump
