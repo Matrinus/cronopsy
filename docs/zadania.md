@@ -384,11 +384,72 @@ def load_timers(run=subprocess.run) -> list[Entry]: ...
 
 **Akceptacja:** `make check` zielone (33+8), coverage 100% (bez `cli`), commit + push, wpis w `PROGRESS.md`.
 
-## Z5 — Reguły CRN001–CRN006
+## Z5 — rules.py — reguły CRN001–CRN006 + rejestr
 
-**Zakres:** Każda reguła = czysta funkcja Entry→Finding|None, rejestr, docs/checks/CRNxxx.md z przykładem źle/dobrze.
+**Cel:** czyste funkcje `Entry -> Finding | None` (plus jedna reguła kontekstowa na listę wpisów),
+rejestr, dokumentacja `docs/checks/CRNxxx.md` z przykładem źle/dobrze. Zero I/O, zero nowych zależności.
 
-**Akceptacja:** Po 3 przypadki true/false na regułę; dokumentacja istnieje dla każdej; summary liczy severity poprawnie.
+### API (`src/cronopsy/rules.py`)
+
+```python
+@dataclass(frozen=True)
+class Finding:
+    rule: str        # "CRN001" .. "CRN006"
+    severity: str    # "error" | "warn" | "info"
+    source: str
+    line_no: int
+    message: str
+
+SEVERITIES: dict[str, str]            # {"CRN001": "error", "CRN002": "warn", ...}
+RULES: tuple[Callable[[Entry], Finding | None], ...]     # reguły pojedynczego wpisu, w kolejności id
+CHECK_IDS: tuple[str, ...]            # ("CRN001", ..., "CRN006")
+
+def check(entry: Entry) -> list[Finding]: ...            # wszystkie RULES dla jednego wpisu, posortowane po rule
+def check_all(entries: Sequence[Entry]) -> list[Finding]: ...
+```
+
+`check_all` = `check(entry)` dla każdego wpisu + reguła kontekstowa CRN006, wynik posortowany po
+`(source, line_no, rule)`.
+
+### Reguły (v0.1)
+
+| id | severity | kiedy fire'uje | message (zaczyna się od reguły, bez cytowania danych sekretnych) |
+|---|---|---|---|
+| CRN001 | error | `entry.schedule is None` → invalid; albo `schedule` poprawny gramatycznie, ale `next_runs(schedule, "UTC", datetime(2026,1,1, tzinfo=UTC), 1)` rzuca `NoRunError` → unreachable | invalid: `"invalid expression: {entry.error}"`; unreachable: `"expression never fires"` |
+| CRN002 | warn | `entry.stdin is not None` (nieescapowany `%` rozciął komendę) | `"unescaped % splits the command; use \\% for a literal percent"` |
+| CRN003 | warn | brak `MAILTO` w `entry.env` **i** komenda bez przekierowania (brak któregokolwiek z `>`, `|` w `entry.command`) | `"output is not redirected and no mail recipient is set"` |
+| CRN004 | warn | `MAILTO` w `entry.env` == `""` **i** komenda bez przekierowania (jak w CRN003) | `'MAILTO="" discards job output; failures stay silent'` |
+| CRN005 | warn | `2 in entry.schedule.hour` i zbiór godzin ≠ wszystkie 0..23 | `"runs inside 02:00-03:00; DST changes can skip or repeat it"` |
+| CRN006 | warn | 3+ wpisy kontekstowe z tym samym **dokładnym** `(jedna godzina, jedna minuta)` w `schedule` (pomijaj wpisy z `schedule is None` i `reboot`) | `"N jobs share {HH:02d}:{MM:02d}; thundering herd on one host"` — finding na **każdym** wpisie z grupy |
+
+- CRN001 dla `reboot` nie woła `next_runs` (nie ma harmonogramu) — `@reboot` jest poprawny, brak findingu.
+- CRN005 nie dotyczy `@reboot` ani wpisów bez harmonogramu (CRN001 już je zgłosił).
+- CRN002 nie zgłasza `\%` (bo `stdin is None`).
+- CRN006: grupa liczona po wszystkich wpisach przekazanych do `check_all` (bez podziału na źródła).
+
+### `docs/checks/CRNxxx.md` (6 plików: CRN001.md … CRN006.md)
+
+Każdy plik: nagłówek `# CRNxxx — <krótki tytuł>`, sekcja `Severity: <sev>`, `Bad` (blok crontab, który
+fire'uje), `Good` (blok, który nie fire'uje), jedno zdanie `Why`. Krótko.
+
+### Testy (`tests/test_rules.py`)
+
+| # | przypadek | oczekiwanie |
+|---|---|---|
+| 1 | CRN001: `61 * * * * /x`; `0 0 31 2 * /x`; `0 3 * * * /x`; `@reboot /x` | error, error ("never fires"), brak, brak |
+| 2 | CRN002: `0 1 * * * date % echo` → warn; `0 1 * * * date +\%Y` → brak; `0 1 * * * /bin/true` → brak |
+| 3 | CRN003: brak MAILTO + `/bin/job` → warn; `/bin/job > /dev/null` → brak; `/bin/job \| logger` → brak; MAILTO=root + `/bin/job` → brak |
+| 4 | CRN004: `MAILTO=""` + `/bin/job` → warn; `MAILTO=""` + `/bin/job >/dev/null` → brak; `MAILTO=root` + `/bin/job` → brak |
+| 5 | CRN005: `0 2 * * * /x` → warn; `0 2,14 * * * /x` → warn; `0 * * * * /x` → brak; `0 3 * * * /x` → brak |
+| 6 | CRN006: 3 wpisy `15 3 * * *` → 3 findings (po jednym na wpis, message z `03:15`); 2 wpisy → brak; 3 wpisy o różnych godzinach → brak |
+| 7 | `check_all` sortowanie: wpisy z dwóch źródeł, różne linie, po dwa findingu na wpis | wynik po `(source, line_no, rule)` |
+| 8 | rejestr: `CHECK_IDS == ("CRN001",...,"CRN006")`, `SEVERITIES` zgodne z tabelą, każdy id ma plik `docs/checks/<id>.md` z sekcjami Bad/Good/Why |
+
+**Czego NIE robić w Z5:** żadnych reguł CRN007–CRN011 (to Z6), żadnego `cli.py`, żadnego renderera,
+żadnego czytania plików w regułach (jedyny odczyt to `docs/checks/*.md` w teście 8), żadnych zmian w
+`parse.py`/`next.py`/`sources.py` (poza dopisaniem czegoś, czego kontrakt wymaga — zgłoś).
+
+**Akceptacja:** `make check` zielone, coverage 100% (bez `cli`), commit + push, wpis w `PROGRESS.md`.
 
 ## Z6 — Reguły CRN007–CRN011 + diff
 
