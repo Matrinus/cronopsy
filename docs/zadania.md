@@ -7,9 +7,44 @@ Bramka po każdym zadaniu: `make check` (ruff + pyright + pytest).
 
 ## Z1 — Szkielet projektu
 
-**Zakres:** pyproject (zero deps), src/cronopsy/__init__.py, cli.py --version, Makefile, CI Linux/macOS, ruff/pyright. Dev extras: pytest, pytest-cov, ruff, pyright. Console script: cronopsy.
+**Cel:** pakiet instalowalny i zielona bramka. Zero logiki domenowej — żadnego `parse.py`, żadnych reguł.
 
-**Akceptacja:** `pip install -e .` + `cronopsy --version`; `make check` zielone.
+**Pliki:**
+
+- `pyproject.toml` — hatchling, `name = "cronopsy"`, `version = "0.1.0"`, `requires-python = ">=3.11"`,
+  `dependencies = []` (runtime zero zależności), `[project.optional-dependencies] dev = ["pytest>=8",
+  "pytest-cov>=5", "ruff==0.17.*", "pyright==1.1.414"]`, `[project.scripts] cronopsy = "cronopsy.cli:main"`,
+  `[build-system] hatchling`, `[tool.ruff] line-length = 100, target-version = "py311",
+  include = ["*.py", "*.pyi"]` (ruff format w tym repo potrafi formatować bloki kodu w `.md` — bramka ma
+  dotyczyć tylko kodu Pythona), `[tool.pytest.ini_options] testpaths = ["tests"]`,
+  `[tool.pyright] pythonVersion = "3.11"`, `include = ["src", "tests"]`; coverage: `--cov=cronopsy
+  --cov-fail-under=100` dla pakietu `cronopsy` (moduł `cli` musi być w 100% pokryty).
+- `src/cronopsy/__init__.py` — tylko `__version__ = "0.1.0"`.
+- `src/cronopsy/cli.py` — `main(argv: list[str] | None = None) -> int`, argparse z `prog="cronopsy"`;
+  jedyna opcja `--version` wypisuje `cronopsy <__version__>` na stdout i zwraca 0; brak argumentów lub
+  nieznana opcja → komunikat na stderr i kod 2 (argparse może wyjść sam przez SystemExit(2) — wtedy
+  `main` nie może go łapać i zamieniać na 0). Żadnych innych subkomend.
+- `Makefile` — `PY ?= python3`, cele `check`, `fmt`, `lint`, `type`, `test`; `check: lint type test`;
+  `fmt`: `$(PY) -m ruff format src tests`; `lint`: `$(PY) -m ruff format --check src tests` i
+  `$(PY) -m ruff check src tests`; `type`: `$(PY) -m pyright`; `test`: `$(PY) -m pytest -q`.
+- `.github/workflows/ci.yml` — matryca `ubuntu-latest`, `macos-latest` × Python `3.11`, `3.13`;
+  kroki: checkout, setup-python, `python -m pip install -e ".[dev]"`, `make check PY=python`.
+
+**Testy (5):**
+
+| # | przypadek | oczekiwanie |
+|---|---|---|
+| 1 | `cronopsy --version` | exit 0, stdout == `cronopsy {cronopsy.__version__}\n` (nie literał) |
+| 2 | `cronopsy` bez argumentów | exit 2, stdout puste, stderr niepuste |
+| 3 | `cronopsy --nope` | exit 2, stdout puste, stderr niepuste |
+| 4 | `import cronopsy` | `sys.modules` nie zawiera `pytest`-owych ani obcych modułów runtime; `cronopsy.__version__` == wersja z `pyproject.toml` |
+| 5 | `[project].dependencies` w `pyproject.toml` | pusta lista |
+
+**Czego NIE robić w Z1:** żadnego `parse.py`/`rules.py`, żadnych subkomend `scan`/`rules`, żadnego
+`requirements.txt`, żadnych zależności runtime, żadnej próby pisania parsera crona.
+
+**Akceptacja:** `pip install -e ".[dev]"` w świeżym venv → `cronopsy --version` daje `cronopsy 0.1.0`;
+`make check` zielone (5 testów, pyright 0, ruff clean); commit + push; wpis w `PROGRESS.md` z hashem.
 
 ## Z2 — parse.py
 
