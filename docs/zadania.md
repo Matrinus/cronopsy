@@ -209,11 +209,103 @@ pola/flagu, dopisz i powiedz o tym w raporcie).
 **Akceptacja:** `make check` zielone (12 starych + 11 nowych), coverage 100% (bez `cli`), commit + push,
 wpis w `PROGRESS.md` z liczbą wywołań/s, w raporcie: zmierzone wywołania/s i czas testu 6.
 
-## Z4 — sources.py
+## Z4 — sources.py — crontab tekst → `Entry` (format użytkownika i systemowy)
 
-**Zakres:** crontab -l, --file, /etc/crontab, /etc/cron.d/*, /var/spool/cron/crontabs (jeśli dostęp), systemctl list-timers --json + OnCalendar z unitów. Normalizacja do Entry.
+**Cel:** wczytać crontaby (tekst/plik/wyjście `crontab -l`) do wspólnej listy `Entry`, którą reguły
+i renderer będą tylko czytać. Moduł **nie** decyduje o kodach wyjścia i nie liczy reguł.
 
-**Akceptacja:** Fixtures dają oczekiwaną liczbę wpisów; brak uprawnień → ostrzeżenie, nie wyjątek; brak systemd → sekcja pominięta.
+### API (`src/cronopsy/sources.py`)
+
+```python
+class SourceError(Exception):
+    """Nie udało się odczytać źródła (np. crontab -l zwróciło błąd)."""
+
+@dataclass(frozen=True)
+class Entry:
+    source: str                       # nazwa do raportu: "crontab:darek", "/etc/crontab", ścieżka z --file
+    line_no: int                      # 1-based numer linii harmonogramu w źródle
+    raw: str                          # ta linia jak w pliku, bez \n i bez \r na końcu
+    expr: str                         # pola harmonogramu jak zapisane (np. "0 3 * * *" albo "@daily")
+    schedule: Schedule | None         # None gdy wyrażenie nie dało się sparsować
+    command: str
+    stdin: str | None = None          # po pierwszym nieescapowanym % (z parse.split_command)
+    user: str | None = None           # tylko format systemowy
+    env: tuple[tuple[str, str], ...] = ()   # przypisania NAME=VALUE obowiązujące w tym miejscu (posortowane)
+    error: str | None = None          # "field: reason" gdy parse_schedule rzucił CronError
+
+def parse_crontab_text(text: str, source: str, *, system: bool = False) -> list[Entry]: ...
+def parse_crontab_file(path: str | Path, *, system: bool = False, source: str | None = None) -> list[Entry]: ...
+def read_user_crontab(user: str, run=subprocess.run) -> str: ...
+def list_cron_d(directory: str | Path = "/etc/cron.d") -> list[Path]: ...
+```
+
+### Reguły parsowania tekstu
+
+- Linie dzielone po `\n`; końcowe `\r` obcinane (pliki CRLF).
+- **Pusta linia** i linia zaczynająca się (po białych znakach) od `#` → pomijana.
+- **Przypisanie środowiska**: pierwszy token pasuje do `^[A-Za-z_][A-Za-z0-9_]*=` (spacje wokół `=`
+  dozwolone) → zapamiętaj `NAME=value` w bieżącym środowisku; value: obcięte z białych znaków, a gdy
+  otoczone pasującą parą `"` lub `'` — pozbawione cudzysłowów. Linie env nie tworzą `Entry`.
+- **Linia harmonogramu**: tokeny po białych znakach.
+  - `system=False`: pierwszy token to wyrażenie (albo makro `@...`), resztę stanowi tekst komendy.
+    Jeżeli tokenów jest < 2 → `Entry` z `expr=""`, `schedule=None`, `command=""` i to wszystko (żadnego wyjątku);
+    regułę „nie ma komendy" oceni CRN001.
+  - `system=True`: wyrażenie (1 albo 5 tokenów — makro to 1 token), potem **pole użytkownika**, potem komenda.
+    Przykład `/etc/crontab`: `17 * * * * root cd / && run-parts --report /etc/cron.hourly` → `expr="17 * * * *"`,
+    `user="root"`, `command="cd / && run-parts --report /etc/cron.hourly"`. Makro: `@reboot root /bin/true`.
+    Za mało tokenów na wyrażenie + użytkownika + komendę → `expr=""`, `schedule=None`, `user=None`, `command=""`.
+  - `raw` = cała obcięta linia (bez końcowego `\r`/`\n`), z zachowaniem wewnętrznych spacji.
+  - `command` = tekst komendy **przed** `split_command`; `command` i `stdin` wynikają z `parse.split_command(część_komendy)`.
+  - `expr` = dokładny tekst pól harmonogramu sklejonych pojedynczą spacją (dla makra: sam token).
+  - `schedule = parse_schedule(expr)`; przy `CronError` → `schedule=None` (nie rzucamy!). `Entry` ma pole
+    `error: str | None = None` — gdy jest `CronError`, `error = f"{exc.field}: {exc.reason}"`; inaczej `None`.
+  - `env` w `Entry` = kopia bieżącego środowiska w tym momencie (posortowane pary `(name, value)`).
+- Numer `line_no` liczy wszystkie linie źródła, także komentarze i puste.
+
+### Odczyt
+
+- `parse_crontab_file`: czyta UTF-8 z `errors="replace"`, `source` domyślnie `str(path)`; błędy I/O
+  (`FileNotFoundError`, `PermissionError`) przepuszcza (nie łapie — to robi wywołujący w Z5+).
+- `read_user_crontab(user, run=subprocess.run)`: `run(["crontab", "-l"], capture_output=True, text=True, timeout=10)`;
+  kod wyjścia ≠ 0 → `SourceError` z obciętym stderr (max 200 znaków, `.strip()`); pusty stderr → `SourceError("crontab -l failed: no crontab for {user}")`?
+  NIE — nie zgaduj treści: komunikat `SourceError(f"crontab -l failed: {stderr or 'exit ' + str(rc)}")`.
+  `run=` jest wstrzykiwane w testach (żadnych prawdziwych `crontab -l` w testach!).
+- `list_cron_d(directory)`: posortowane `Path`-y plików regularnych w katalogu; katalog nie istnieje →
+  pusta lista (nie wyjątek).
+
+### Fixtures i testy
+
+`tests/fixtures/cron/user.crontab` — komentarz, `PATH=/usr/local/bin:/usr/bin`, `MAILTO=""`,
+`# pusta`, trzy zadania: zwykłe `*/5 * * * * /usr/local/bin/backup --quiet`, z `\%` i stdin
+(`0 4 * * * /usr/bin/date +\%Y > /tmp/d; cat % echo done`), oraz `@daily /usr/bin/true`; linia
+błędna `61 * * * * /bin/echo bad`; ostatnia linia bez komendy `30 * * * *`.
+
+`tests/fixtures/cron/system.crontab` — `SHELL=/bin/sh`, `17 * * * * root cd / && run-parts --report /etc/cron.hourly`,
+`@reboot root /usr/sbin/reboot-helper`, `0 3 * * * backup /usr/local/bin/dump`.
+
+`tests/test_sources.py` — tabela:
+
+| # | przypadek | oczekiwanie |
+|---|---|---|
+| 1 | `parse_crontab_text(user.crontab)` | 6 `Entry` (3 poprawne + 1 błędna + 1 bez komendy + 1 @daily); numeracja linii zgodna z plikiem |
+| 2 | wpisy user.crontab | pola `command`/`stdin`/`expr`/`raw` co do znaku, `user is None` |
+| 3 | `env` w poszczególnych wpisach | przed `MAILTO=` pusta, po nim `PATH` i `MAILTO: ""`; posortowane |
+| 4 | linia błędna | `schedule is None`, `error == "minute: ..."` (zaczyna się od `"minute: "`) |
+| 5 | linia bez komendy | `schedule is None`, `command == ""`, `error is not None` |
+| 6 | system.crontab | 3 wpisy; `user` == `root`/`root`/`backup`; komenda po userze |
+| 7 | `@reboot` w systemowym | `expr == "@reboot"`, `schedule.reboot is True`, `user == "root"` |
+| 8 | CRLF | tekst z `\r\n` daje te same wyniki, `raw` bez `\r` |
+| 9 | `read_user_crontab` z wstrzykniętym `run` | sukces zwraca tekst; rc=1 → `SourceError` z treścią; brak stderr → `SourceError` z `"exit 1"` |
+| 10 | `parse_crontab_file(user.crontab)` i `list_cron_d` na katalogu fixture | równe `parse_crontab_text`; `list_cron_d` sortuje, brak katalogu → `[]` |
+
+`Entry` w `tests/test_sources.py` budowany tylko przez parsery — testy nie zmieniają fixtures, żeby przeszły.
+
+**Czego NIE robić w Z4:** żadnego systemd (`systemctl`, `OnCalendar`) — to Z4B; żadnego `cli.py`; żadnych
+reguł `CRNxxx`; żadnych odczytów prawdziwego `/etc/crontab`/`crontab -l` w testach; żadnych zmian w
+`parse.py`/`next.py` poza dopisaniem czegoś, czego kontrakt wymaga (i zgłoszeniem tego w raporcie).
+
+**Akceptacja:** `make check` zielone (23 stare + 10 nowych), coverage 100% (bez `cli`), commit + push,
+wpis w `PROGRESS.md`, w raporcie zmierzone czasy bramki.
 
 ## Z5 — Reguły CRN001–CRN006
 
