@@ -3,3 +3,4 @@
 Task | files | measurement | numbers | commit
 ---- | ----- | ----------- | ------- | ------
 Z1 | pyproject.toml, src/cronopsy/__init__.py, src/cronopsy/cli.py, Makefile, .github/workflows/ci.yml, tests/test_cli.py | make check | 5 tests passed, ruff clean, pyright 0 errors, coverage 100% | 5c279cc7048a3f821527192dd290596885d06d67
+Z2 | src/cronopsy/parse.py, tests/fixtures/cases_parse.json, tests/test_parse.py | make check | 12 tests passed (5 old + 7 new), ruff clean, pyright 0 errors, coverage 100% (parse.py 104/104 stmts), 120 fixture cases | 0a902e80aebc36dbf23be7cdbd93846de38a7eee
