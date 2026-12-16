@@ -307,6 +307,83 @@ reguł `CRNxxx`; żadnych odczytów prawdziwego `/etc/crontab`/`crontab -l` w te
 **Akceptacja:** `make check` zielone (23 stare + 10 nowych), coverage 100% (bez `cli`), commit + push,
 wpis w `PROGRESS.md`, w raporcie zmierzone czasy bramki.
 
+## Z4B — sources.py — systemd timery (`OnCalendar`, `Persistent`)
+
+**Cel:** dograć do `sources.py` odczyt timerów systemd → te same `Entry`, żeby reguły (CRN005, CRN006,
+CRN010) działały na timerach tak samo jak na cronie. Tylko odczyt i parsowanie — żadnych reguł, żadnego CLI.
+
+### Zmiany w `Entry` (wszystkie nowe pola z wartościami domyślnymi, Z4 się nie psuje)
+
+```python
+kind: str = "cron"                # "cron" | "timer"
+on_calendar: str | None = None    # surowy tekst OnCalendar (timery)
+persistent: bool = False          # Persistent=yes
+```
+
+Dla timera: `kind="timer"`, `source="timer:<unit>"` (np. `"timer:anacron.timer"`), `line_no=0`, `raw=<nazwa unitu>`,
+`expr=<OnCalendar>`, `on_calendar=<OnCalendar>`, `command=<pole activates z list-timers>`, `user=None`,
+`persistent=<bool>`, `schedule` = wynik `parse_on_calendar`.
+
+### API
+
+```python
+def parse_on_calendar(text: str) -> tuple[Schedule | None, str | None]: ...
+def load_timers(run=subprocess.run) -> list[Entry]: ...
+```
+
+**`parse_on_calendar`** zwraca `(Schedule, None)` albo `(None, "reason")` — nigdy nie rzuca. Obsługiwane:
+
+- skróty (bez względu na wielkość liter): `minutely` (`* * * * *`), `hourly` (`0 * * * *`),
+  `daily` (`0 0 * * *`), `weekly` (`0 0 * * 1`), `monthly` (`0 0 1 * *`), `quarterly` (`0 0 1 1,4,7,10 *`),
+  `semiannually` (`0 0 1 1,7 *`), `yearly`/`annually` (`0 0 1 1 *`);
+- forma kalendarzowa: `[DOW… ]DATA CZAS` (rozdzielone spacją; DOW opcjonalny):
+  - DOW: nazwy `Mon`..`Sun` (wielkość liter dowolna), listy po `,`, zakres `Mon..Fri`; `Sun` → 0, `Mon` → 1 … `Sat` → 6;
+  - DATA: `YYYY-MM-DD` albo `*-MM-DD`, `*-*-DD`, `*-*-*` (składniki `*`, liczba, `A..B`, `A..B/n`, `*/n`, listy po `,`);
+  - CZAS: `HH:MM` lub `HH:MM:SS`; każdy składnik jak w dacie; **sekundy muszą być `00` lub pominięte**
+    (inne → `(None, "seconds other than 00 are not supported")`);
+  - niedziela: w `OnCalendar` `Sun`=0 = nasze 0, `Mon`=1 — **bez** przesunięć.
+- `dom_star` = domena daty była `*-*-*` (albo skrót); `dow_star` = brak prefiksu DOW.
+- **Wyrażenie z jednoczesnym DOW i ograniczonym dniem miesiąca** (np. `Mon *-*-01 03:00`) →
+  `(None, "weekday with day-of-month is not supported")` (nasz `next_runs` ma regułę OR z crona, w systemd jest AND — nie udajemy, że to umiemy).
+- Cokolwiek niepasującego do gramatyki → `(None, "unsupported OnCalendar: <tekst>")`.
+
+**`load_timers(run=subprocess.run)`**:
+
+1. `run(["systemctl", "list-timers", "--all", "--output=json"], capture_output=True, text=True, timeout=10)`;
+   rc ≠ 0 → `SourceError(f"systemctl list-timers failed: {stderr or rc}")`; pusty stdout → `SourceError("systemctl list-timers returned nothing")`.
+   Wejście to lista obiektów `{next, left, last, passed, unit, activates}` (czasy w mikrosekundach — ignorujemy je).
+2. Dla każdego unitu posortowanego po `unit`: `run(["systemctl", "show", unit, "-p", "TimersCalendar", "-p", "Persistent"], ...)`;
+   z linii `TimersCalendar={ OnCalendar=<X> ; next_elapse=… }` wyciągnij **wszystkie** `OnCalendar=` (może być kilka, oddzielone `; ` w klamrach).
+   `Persistent=yes` → `persistent=True`, `no` → `False`.
+3. Dla każdego `OnCalendar=`: `Entry(kind="timer", source=f"timer:{unit}", line_no=0, raw=unit, expr=on_cal, on_calendar=on_cal, schedule=sched, error=err, command=activates, persistent=pers)`. Gdy `show` zwróciło rc ≠ 0 → `Entry` z `expr=""`, `schedule=None`, `error="systemctl show failed: <stderr lub rc>"` (nie przerywa całego listowania). Gdy brak `TimersCalendar` w wyjściu → `Entry` z `error="no OnCalendar"`.
+
+### Fixtures (`tests/fixtures/systemd/`)
+
+- `list-timers.json` — kształt z prawdziwego `systemctl list-timers --all --output=json` (lista obiektów z `unit`, `activates`, `next/left/last/passed` w µs), 3 timery: `sysstat-collect.timer`, `anacron.timer`, `backup.timer`.
+- `show-sysstat-collect.timer.txt`, `show-anacron.timer.txt`, `show-backup.timer.txt` — wyjście `systemctl show … -p TimersCalendar -p Persistent`:
+  - sysstat: `TimersCalendar={ OnCalendar=*-*-* *:00/10:00 ; next_elapse=… }`, `Persistent=no`;
+  - anacron: `TimersCalendar={ OnCalendar=*-*-* 07..23:30:00 ; next_elapse=… }`, `Persistent=yes`;
+  - backup: **dwa** `TimersCalendar` w jednej wartości: `TimersCalendar={ OnCalendar=Mon..Fri 09:00:00 ; next_elapse=… ; OnCalendar=*-*-01 03:00:00 ; next_elapse=… }`, `Persistent=yes`.
+    (Jeśli taki kształt okaże się nierealny, bo systemd wypisuje wtedy dwie linie `TimersCalendar=`, obsłuż oba warianty i odnotuj to w raporcie.)
+
+### Testy (`tests/test_timers.py`, 8 wierszy)
+
+| # | przypadek | oczekiwanie |
+|---|---|---|
+| 1 | `parse_on_calendar`: wszystkie 8 skrótów | zbiory równe równoważnikom crona z tabeli, `error is None` |
+| 2 | `*-*-* 03:00:00`, `*-*-* 03:00` | minute {0}, hour {3}, dom/month/dow pełne, `dom_star`/`dow_star` True |
+| 3 | `*-*-* 07..23:30:00` | hour 7..23, minute {30} |
+| 4 | `*-*-* *:00/10:00` | minute {0,10,20,30,40,50}, hour pełne |
+| 5 | `Mon..Fri 09:00:00` | dow {1,2,3,4,5}, `dow_star is False`, `dom_star is True` |
+| 6 | `Mon *-*-01 03:00:00`, `*-*-* 03:00:30`, `garbage` | trzy razy `(None, error)` z komunikatami z kontraktu |
+| 7 | `load_timers` z wstrzykniętym `run` czytającym fixtures | 4 `Entry` (2 z backup: `Mon..Fri 09:00` i `*-*-01 03:00`), `kind=="timer"`, `source`, `command==activates`, `persistent` ok, `line_no==0` |
+| 8 | `load_timers`: rc≠0, pusty stdout, oraz `show` z rc≠0 | `SourceError` dla pierwszych dwóch; trzeci daje `Entry` z `error` i nie przerywa listy |
+
+**Czego NIE robić w Z4B:** żadnych reguł, żadnego `cli.py`, żadnych zmian w `parse.py`, `next.py`, `admission`-owych rzeczach
+(tu ich nie ma), żadnych prawdziwych wywołań `systemctl` w testach (tylko `run=`), żadnych nowych zależności.
+
+**Akceptacja:** `make check` zielone (33+8), coverage 100% (bez `cli`), commit + push, wpis w `PROGRESS.md`.
+
 ## Z5 — Reguły CRN001–CRN006
 
 **Zakres:** Każda reguła = czysta funkcja Entry→Finding|None, rejestr, docs/checks/CRNxxx.md z przykładem źle/dobrze.
