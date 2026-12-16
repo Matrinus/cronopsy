@@ -56,6 +56,20 @@ CHECK_IDS: tuple[str, ...] = (
     "CRN011",
 )
 
+RULE_TITLES: dict[str, str] = {
+    "CRN001": "Invalid or unreachable schedule",
+    "CRN002": "Unescaped % splits the command",
+    "CRN003": "Unredirected output without MAILTO",
+    "CRN004": 'MAILTO="" discards job output',
+    "CRN005": "Schedule inside the 02:00 DST window",
+    "CRN006": "Thundering herd on one minute",
+    "CRN007": "Missing PATH or relative command path",
+    "CRN008": "Dense schedule without flock",
+    "CRN009": "Duplicate entry",
+    "CRN010": "Persistent systemd timer",
+    "CRN011": "Missing trailing newline",
+}
+
 
 def _crn001(entry: Entry) -> Finding | None:
     """Invalid expression, or one that never fires inside the search window."""
