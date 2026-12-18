@@ -1,0 +1,5 @@
+# clean crontab for the cronopsy action test (Z10): no findings at all
+PATH=/usr/local/bin:/usr/bin
+MAILTO="ops@example.com"
+0 5 * * 1 /usr/local/bin/backup --quiet > /var/log/backup.log 2>&1
+30 6 * * 2 /usr/local/bin/cleanup --dry-run > /var/log/cleanup.log 2>&1

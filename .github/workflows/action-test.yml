@@ -1,0 +1,41 @@
+name: Action test
+
+on: [push, pull_request]
+
+jobs:
+  passes:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./
+        id: lint
+        continue-on-error: true
+        with:
+          file: tests/fixtures/action/clean.crontab
+      - name: clean fixture passes
+        run: test "${{ steps.lint.outcome }}" = success
+
+  fails-on-findings:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./
+        id: lint
+        continue-on-error: true
+        with:
+          file: tests/fixtures/action/findings.crontab
+      - name: findings fixture fails
+        run: test "${{ steps.lint.outcome }}" = failure
+
+  fails-without-target:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./
+        id: lint
+        continue-on-error: true
+        with:
+          file: ""
+          system: "false"
+      - name: empty target fails
+        run: test "${{ steps.lint.outcome }}" = failure

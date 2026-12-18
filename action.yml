@@ -1,0 +1,53 @@
+name: cronopsy
+description: Lint crontabs and systemd timers; fail the job on findings
+author: Matrinus
+branding:
+  icon: clock
+  color: orange
+
+inputs:
+  file:
+    description: Path to a crontab file to scan; empty means no file scan
+    required: false
+    default: ""
+  system:
+    description: Set to true to scan the runner's crontab and systemd timers (--system)
+    required: false
+    default: "false"
+  strict:
+    description: Set to true to also fail the job on info findings (--strict)
+    required: false
+    default: "true"
+
+runs:
+  using: composite
+  steps:
+    - name: Set up Python
+      uses: actions/setup-python@v5
+      with:
+        python-version: "3.12"
+    - name: Install cronopsy
+      shell: bash
+      run: pip install "${{ github.action_path }}"
+    - name: Scan
+      shell: bash
+      env:
+        INPUT_FILE: ${{ inputs.file }}
+        INPUT_SYSTEM: ${{ inputs.system }}
+        INPUT_STRICT: ${{ inputs.strict }}
+      run: |
+        args=()
+        if [ -n "$INPUT_FILE" ]; then
+          args+=(--file "$INPUT_FILE")
+        fi
+        if [ "$INPUT_SYSTEM" = "true" ]; then
+          args+=(--system)
+        fi
+        if [ "$INPUT_STRICT" = "true" ]; then
+          args+=(--strict)
+        fi
+        if [ "${#args[@]}" -eq 0 ]; then
+          echo "::error::cronopsy needs at least one of: file, system" >&2
+          exit 2
+        fi
+        cronopsy scan "${args[@]}"

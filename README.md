@@ -124,6 +124,30 @@ Each rule page has a bad and a good example.
 
 ## CI usage
 
+### GitHub Action
+
+```yaml
+steps:
+  - uses: actions/checkout@v4
+  - uses: Matrinus/cronopsy@v0.1.0
+    with:
+      file: deploy.crontab
+      strict: "true"
+```
+
+| input | default | meaning |
+|-------|---------|---------|
+| `file` | `""` | path to a crontab file to scan; empty means no file scan |
+| `system` | `"false"` | `"true"` scans the runner's crontab and systemd timers |
+| `strict` | `"true"` | `"true"` also fails the job on `info` findings |
+
+The step fails when `cronopsy scan` exits 1 (findings present). With
+`system: "true"` the action scans the runner's own crontab and systemd
+timers. At least one of `file`/`system` must be set; otherwise the step
+exits 2 with an error.
+
+Or run the CLI directly:
+
 ```yaml
 steps:
   - name: lint deploy crontab

@@ -1,0 +1,6 @@
+# crontab with findings for the cronopsy action test (Z10):
+# the minute-61 job is a CRN001 error, so scan exits 1
+PATH=/usr/local/bin:/usr/bin
+MAILTO="ops@example.com"
+0 4 * * 3 /usr/local/bin/rotate --quiet > /var/log/rotate.log 2>&1
+61 * * * * /bin/echo bad
