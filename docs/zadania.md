@@ -661,3 +661,79 @@ opisać prawdziwie — popraw README, nie kod; wyjątkiem jest ewidentny błąd,
 
 **Akceptacja:** `make check` zielone, commit + push, wpis w `PROGRESS.md`. (Docker build sprawdzi Hermes, jeśli maszyna go ma; na Macu Dockera brak — na fbr5 jest.)
 
+
+## Z10 — GitHub Action: `uses: Matrinus/cronopsy@v0.1.0` (dystrybucja, bez zmian w src/)
+
+Cel: cronopsy da się użyć w cudzym CI jednym krokiem `uses:`. Bez nowych zależności, bez zmian w `src/`,
+bez taga i bez publikacji (repo ma już tag `v0.1.0`; Action z gałęzi `main` też musi działać).
+
+### `action.yml` (composite, w katalogu głównym)
+
+```yaml
+name: cronopsy
+description: Lint crontabs and systemd timers; fail the job on findings
+author: Matrinus
+branding:
+  icon: clock
+  color: orange
+inputs:
+  file:        # ścieżka do pliku crontab; pusta = nie skanuj pliku
+    required: false
+    default: ""
+  system:      # "true" = skanuj crontab/systemd timery runnera (--system)
+    required: false
+    default: "false"
+  strict:      # "true" = także findings info failują job (--strict)
+    required: false
+    default: "true"
+runs:
+  using: composite
+  steps:
+    - actions/setup-python@v5 z python-version "3.12"
+    - pip install "${{ github.action_path }}"   (shell: bash)
+    - krok bash budujący argumenty: [--file "$INPUT_FILE"] gdy file niepuste; [--system] gdy system == true;
+      [--strict] gdy strict == true; potem `cronopsy scan <args>` — użyj env: dla inputs, nie wstawiaj ${{ }} do run
+      bez cudzysłowów (inputy przez `env:` i "$VAR")
+```
+Co najmniej jeden z `file`/`system` musi być ustawiony — jeśli `file` puste i `system` != true, krok kończy się
+czytelnym błędem (`::error::` lub echo na stderr) i exit 2, zamiast `cronopsy scan` bez argumentów.
+
+### `.github/workflows/action-test.yml`
+
+`on: [push, pull_request]`, same joby na `ubuntu-latest` (żadnych macos):
+- `passes`: checkout@v4, `uses: ./` z `file: tests/fixtures/action/clean.crontab` → `steps.<id>.outcome == 'success'`;
+- `fails-on-findings`: checkout@v4, `uses: ./` (`continue-on-error: true`) z `file: tests/fixtures/action/findings.crontab` →
+  outcome `failure`; opcjonalnie job `fails-without-target` z pustym `file` i `system: "false"` → outcome `failure`.
+
+Fixtures nowe (`tests/fixtures/action/`):
+- `clean.crontab` — 2–3 wpisy bez żadnego findingu (żadnych `MAILTO=""`, duplikatów pory, `%`, itd.);
+- `findings.crontab` — co najmniej jeden finding `error` (np. `61 * * * * /bin/x` lub `0 0 31 2 * /bin/x`).
+
+### README
+
+W `## CI usage` dodaj na początku podsekcję `### GitHub Action` z przykładem:
+```yaml
+- uses: actions/checkout@v4
+- uses: Matrinus/cronopsy@v0.1.0
+  with:
+    file: deploy.crontab
+    strict: "true"
+```
+oraz tabelę wejść (`file`, `system`, `strict` z domyślnymi) i zdanie, że krok failuje, gdy `cronopsy scan` zwróci 1,
+oraz że `system: "true"` skanuje crontab/systemd timery runnera. Dotychczasowy przykład `run: cronopsy scan …` zostaje.
+Nie pisz, że Action jest w Marketplace. Nie ruszaj reszty README (Status/Install bez zmian — PyPI czeka na Darka).
+
+### Testy (`tests/test_distribution.py`, ok. 6 przypadków; bez PyYAML — czytaj pliki jako tekst)
+
+1. `action.yml` istnieje, ma `using: composite`, `name: cronopsy`, `author: Matrinus`, wszystkie trzy inputy z defaultami, krok `pip install` ze ścieżką akcji i wywołanie `cronopsy scan`.
+2. `action.yml` przekazuje inputy przez `env:` (żadnego `${{ inputs.* }}` wprost w `run:`).
+3. Workflow `action-test.yml` istnieje, używa `uses: ./`, fixture'y z niego istnieją na dysku.
+4. `clean.crontab` nie ma żadnego findingu: uruchom w teście `cronopsy.cli.main(["scan","--file", <clean>])` → exit 0.
+5. `findings.crontab` ma finding `error`: `main(["scan","--file", <findings>])` → exit 1.
+6. README zawiera `### GitHub Action`, `uses: Matrinus/cronopsy@v0.1.0`, tabelę z `strict` i `system`.
+
+**Czego NIE robić:** nie ruszaj `src/`, `pyproject.toml`, wersji, CHANGELOG (poza jednym wpisem w `PROGRESS.md`), `demo.sh`,
+`Dockerfile`, `docs/demo.txt`. Nie dodawaj `.pre-commit-hooks.yaml` (hook nie pasuje: `cronopsy scan` wymaga `--file`/`--system`,
+a pre-commit podaje listę plików). Bez taga, bez publish.
+
+**Akceptacja:** `make check` zielone (89 + nowe), `bash demo.sh` exit 0, commit + push, wpis w `PROGRESS.md` z hashem.
